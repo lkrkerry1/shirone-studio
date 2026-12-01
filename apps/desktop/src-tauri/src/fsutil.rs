@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{atomic::{AtomicU64, Ordering}, Mutex};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Serialize)]
@@ -128,32 +129,58 @@ pub fn write_text_file(
 ) -> Result<(String, u64), String> {
     let root = canonical_root(root)?;
     let target = resolve_for_write(&root, relative)?;
-    if let Some(expected) = expected_hash {
-        if target.exists() {
-            let current = fs::read(&target).map_err(|error| format!("Cannot read current file: {error}"))?;
+    let mtime = replace_file(&target, content.as_bytes(), expected_hash)?;
+    Ok((hash_bytes(content.as_bytes()), mtime))
+}
+
+static WRITE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static REPLACE_LOCK: Mutex<()> = Mutex::new(());
+
+fn replace_file(target: &Path, bytes: &[u8], expected_hash: Option<&str>) -> Result<u64, String> {
+    write_and_replace(target, bytes, expected_hash, |from, to| fs::rename(from, to))
+}
+
+fn write_and_replace(
+    target: &Path,
+    bytes: &[u8],
+    expected_hash: Option<&str>,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<u64, String> {
+    let (temp, mut file) = loop {
+        let sequence = WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp = target.with_file_name(format!(".shirone-{}-{sequence}.tmp", std::process::id()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Cannot create temp file: {error}")),
+        }
+    };
+
+    let result = (|| {
+        file.write_all(bytes).map_err(|error| format!("Cannot write temp file: {error}"))?;
+        file.sync_all().map_err(|error| format!("Cannot flush temp file: {error}"))?;
+        let metadata = file.metadata().map_err(|error| format!("Cannot stat temp file: {error}"))?;
+        drop(file);
+
+        let _lock = REPLACE_LOCK.lock().map_err(|_| "Cannot lock file replacement".to_string())?;
+        if let Some(expected) = expected_hash {
+            let current = match fs::read(target) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err("CONFLICT".into()),
+                Err(error) => return Err(format!("Cannot read current file: {error}")),
+            };
             if hash_bytes(&current) != expected {
                 return Err("CONFLICT".into());
             }
         }
+        // The temporary file is on the same volume. Keep the original in place until rename succeeds.
+        rename(&temp, target).map_err(|error| format!("Cannot finalize write: {error}"))?;
+        Ok(mtime_ms(&metadata))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("Cannot create directory: {error}"))?;
-    }
-    let temp = target.with_extension(format!(
-        "tmp-{}",
-        std::process::id()
-    ));
-    {
-        let mut file = fs::File::create(&temp).map_err(|error| format!("Cannot create temp file: {error}"))?;
-        file.write_all(content.as_bytes())
-            .map_err(|error| format!("Cannot write temp file: {error}"))?;
-    }
-    if target.exists() {
-        fs::remove_file(&target).map_err(|error| format!("Cannot replace file: {error}"))?;
-    }
-    fs::rename(&temp, &target).map_err(|error| format!("Cannot finalize write: {error}"))?;
-    let meta = fs::metadata(&target).map_err(|error| format!("Cannot stat written file: {error}"))?;
-    Ok((hash_bytes(content.as_bytes()), mtime_ms(&meta)))
+    result
 }
 
 const MAX_ASSET_BYTES: usize = 10 * 1024 * 1024;
@@ -230,12 +257,7 @@ pub fn write_asset(root: &str, relative: &str, base64: &str) -> Result<(String, 
         fs::create_dir_all(parent).map_err(|error| format!("Cannot create directory: {error}"))?;
     }
     let target = resolve_for_write(&root, relative)?;
-    let temp = target.with_extension(format!("tmp-asset-{}", std::process::id()));
-    fs::write(&temp, &bytes).map_err(|error| format!("Cannot write image: {error}"))?;
-    if target.exists() {
-        fs::remove_file(&target).map_err(|error| format!("Cannot replace image: {error}"))?;
-    }
-    fs::rename(&temp, &target).map_err(|error| format!("Cannot finalize image: {error}"))?;
+    replace_file(&target, &bytes, None)?;
     Ok((hash_bytes(&bytes), bytes.len() as u64))
 }
 
@@ -485,6 +507,33 @@ mod tests {
         assert_eq!(content.content, "hello");
         assert_eq!(content.hash, hash);
         assert!(write_text_file(&root_string, "posts/a.md", "changed", Some("wrong")).is_err());
+        let (updated_hash, _) =
+            write_text_file(&root_string, "posts/a.md", "new", Some(&hash)).unwrap();
+        assert_eq!(fs::read(root.join("posts/a.md")).unwrap(), b"new");
+        fs::remove_file(root.join("posts/a.md")).unwrap();
+        assert_eq!(
+            write_text_file(&root_string, "posts/a.md", "changed", Some(&updated_hash)).unwrap_err(),
+            "CONFLICT"
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn failed_replacement_preserves_the_original_and_cleans_the_temp() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("replace-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("post.md");
+        fs::write(&target, b"original").unwrap();
+        let result = write_and_replace(&target, b"new", Some(&hash_bytes(b"original")), |temp, destination| {
+            assert_eq!(fs::read(temp).unwrap(), b"new");
+            assert_eq!(fs::read(destination).unwrap(), b"original");
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(result.unwrap_err().starts_with("Cannot finalize write"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_dir_all(&root).ok();
     }
 }

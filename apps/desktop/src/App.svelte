@@ -14,6 +14,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window'
   import { createApp, detectLayout, type StudioApp } from './boot'
   import { resolveAssetPath } from './assets'
+  import { reconcileSavedBuffer } from './document-save'
   import {
     loadAutosave,
     loadInfoPanel,
@@ -120,6 +121,10 @@
     let unlisten: (() => void) | undefined
     void getCurrentWindow()
       .onCloseRequested(async (event) => {
+        if (saving) {
+          event.preventDefault()
+          return
+        }
         // Nothing to lose: let the window close normally.
         if (!dirty) return
         event.preventDefault()
@@ -203,24 +208,41 @@
     item: ContentSummary,
     options: { discard?: boolean } = {},
   ) {
-    if (!context) return
+    if (!context) return false
+    if (saving || deleting) {
+      error = '正在保存，请稍候再切换文档。'
+      return false
+    }
     // Switching documents must not silently drop an unsaved buffer. Try to save
     // it first; if that fails (a conflict), refuse to switch.
     if (dirty && current && !options.discard) {
-      if (saving) {
-        error = '正在保存，请稍候再切换文档。'
-        return
-      }
       await save({ silent: true })
       if (dirty) {
         error = conflict
           ? '当前文档有未保存的改动（文件已在外部修改），请先处理冲突。'
           : '当前文档未能保存，请先处理上方错误。'
-        return
+        return false
       }
     }
+    const version = ++openVersion
+    const activeContext = context
+    const activeLayout = layout
+    const previous = { body, raw: rawFrontmatter, frontmatter: current?.frontmatter }
     try {
-      const doc = await type.read(context, item.id)
+      const doc = await type.read(activeContext, item.id)
+      let mtime = 0
+      if (activeLayout) {
+        // A failed stat should not prevent opening the document.
+        try {
+          mtime = (await activeContext.host.stat(activeLayout.root, doc.path)).mtimeMs
+        } catch {}
+      }
+      if (version !== openVersion || saving || deleting || context !== activeContext) return false
+      if (body !== previous.body || rawFrontmatter !== previous.raw ||
+        current?.frontmatter !== previous.frontmatter) {
+        error = '读取期间当前文档有新改动，请再次切换。'
+        return false
+      }
       current = doc
       body = doc.body ?? ''
       originalBody = body
@@ -234,19 +256,11 @@
       error = ''
       conflict = false
       discardOnClose = false
-      savedMtime = 0
-      try {
-        // Remember the on-disk timestamp so a later focus can spot edits made
-        // outside the editor without hashing the whole file.
-        if (layout) {
-          const stat = await context.host.stat(layout.root, doc.path)
-          savedMtime = stat.mtimeMs
-        }
-      } catch {
-        savedMtime = 0
-      }
+      savedMtime = mtime
+      return true
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause)
+      if (version === openVersion) error = cause instanceof Error ? cause.message : String(cause)
+      return false
     }
   }
 
@@ -291,21 +305,23 @@
     }
 
     if (next !== body) {
-      body = next
-      dirty = next !== originalBody || rawFrontmatter !== originalRaw
+      updateFromEditor(richEditing ? next : composeSource(rawFrontmatter, next))
     }
   }
 
   async function save(options: { silent?: boolean; force?: boolean } = {}) {
-    if (!context || !current || saving) return
+    if (!context || !current || saving || deleting) return
     const type = types.find((candidate) => candidate.id === current?.type)
     if (!type) return
+    const document = current
+    const snapshot = { body, raw: rawFrontmatter, frontmatter: current.frontmatter, frontmatterDirty }
     saving = true
     try {
-      let frontmatter = current.frontmatter ?? {}
-      const bodyChanged = body !== originalBody
+      let frontmatter = snapshot.frontmatter ?? {}
+      let serializeFrontmatter = snapshot.frontmatterDirty
+      const bodyChanged = snapshot.body !== originalBody
       // A raw edit in source mode is authoritative: never rewrite frontmatter.
-      const rawChanged = rawFrontmatter !== originalRaw
+      const rawChanged = snapshot.raw !== originalRaw
       if (
         !rawChanged &&
         current.type === 'posts' &&
@@ -318,36 +334,41 @@
           const nextUpdated = today()
           if (dateString(frontmatter.updated) !== nextUpdated) {
             frontmatter = { ...frontmatter, updated: nextUpdated }
-            frontmatterDirty = true
+            serializeFrontmatter = true
           }
         }
       }
-      const path = current.path
-      await type.save(context, {
-        ...current,
-        body,
+      const result = await type.save(context, {
+        ...document,
+        body: snapshot.body,
         frontmatter,
-        frontmatterDirty: rawChanged ? false : frontmatterDirty,
-        rawFrontmatter: rawChanged ? rawFrontmatter : current.rawFrontmatter,
+        frontmatterDirty: rawChanged ? false : serializeFrontmatter,
+        rawFrontmatter: rawChanged ? snapshot.raw : document.rawFrontmatter,
         force: options.force ?? false,
       })
       // Read the file back: it is the only source of truth for the raw block.
-      const fresh = await type.read(context, current.id)
-      current = { ...fresh }
-      body = fresh.body ?? ''
-      rawFrontmatter = fresh.rawFrontmatter ?? ''
-      originalBody = body
-      originalRaw = rawFrontmatter
+      const fresh = await type.read(context, document.id)
+      if (result.hash && fresh.hash && result.hash !== fresh.hash) throw new Error('CONFLICT')
+      originalBody = fresh.body ?? ''
+      originalRaw = fresh.rawFrontmatter ?? ''
+      const next = reconcileSavedBuffer(
+        snapshot,
+        { body, raw: rawFrontmatter, frontmatter: current.frontmatter, frontmatterDirty },
+        { body: originalBody, raw: originalRaw, frontmatter: fresh.frontmatter },
+      )
+      current = { ...fresh, frontmatter: next.frontmatter }
+      body = next.body
+      rawFrontmatter = next.raw
       sourceText = composeSource(rawFrontmatter, body)
-      dirty = false
-      frontmatterDirty = false
+      dirty = next.dirty
+      frontmatterDirty = next.frontmatterDirty
       conflict = false
       discardOnClose = false
       saveState = options.silent ? '已自动保存' : '已保存'
       if (!options.silent) await refresh()
       try {
         if (layout) {
-          const stat = await context.host.stat(layout.root, path)
+          const stat = await context.host.stat(layout.root, document.path)
           savedMtime = stat.mtimeMs
         }
       } catch {
@@ -395,13 +416,14 @@
   }
 
   async function confirmDelete() {
-    if (!deleteTarget || !context || !layout) return
+    if (!deleteTarget || !context || !layout || saving) return
     const { type, item } = deleteTarget
     if (!type.remove) {
       deleteError = '该内容类型不支持在应用内删除。'
       return
     }
     deleting = true
+    openVersion++
     deleteError = ''
     try {
       await type.remove(context, item.id)
@@ -426,8 +448,7 @@
     try {
       const stat = await context.host.stat(layout.root, current.path)
       if (!stat.exists || !savedMtime || stat.mtimeMs === savedMtime) return
-      await open(currentType, current.meta)
-      saveState = '已重新载入外部改动'
+      if (await open(currentType, current.meta)) saveState = '已重新载入外部改动'
     } catch {
       // Detection is best effort; a failed stat must not disturb the editor.
     }
@@ -473,6 +494,7 @@
   // way while another save or a conflict is pending.
   $effect(() => {
     void body
+    void rawFrontmatter
     void frontmatterDirty
     if (!autosave || !dirty || saving || conflict || !current) return
     const timer = setTimeout(() => void save({ silent: true }), 1200)
@@ -539,15 +561,18 @@
   function updateFromEditor(next: string) {
     if (richEditing || !context) {
       body = next
-      dirty = next !== originalBody || rawFrontmatter !== originalRaw
+      dirty = frontmatterDirty || next !== originalBody || rawFrontmatter !== originalRaw
       return
     }
     sourceText = next
     const split = context.frontmatter.split(next)
+    if (current && split.raw !== rawFrontmatter) {
+      current = { ...current, frontmatter: split.data }
+      frontmatterDirty = false
+    }
     rawFrontmatter = split.raw
     body = split.body
-    if (current) current = { ...current, frontmatter: split.data }
-    dirty = body !== originalBody || rawFrontmatter !== originalRaw
+    dirty = frontmatterDirty || body !== originalBody || rawFrontmatter !== originalRaw
   }
 
   function toggleInfoPanel() {
@@ -555,8 +580,14 @@
     saveInfoPanel(showInfo)
   }
 
-  function reloadRoot() {
+  async function reloadRoot() {
+    if (saving || deleting) return
+    if (dirty) {
+      await save({ silent: true })
+      if (dirty) return
+    }
     saveProjectRoot(projectRoot.trim())
+    openVersion++
     current = null
     body = ''
     rawFrontmatter = ''
