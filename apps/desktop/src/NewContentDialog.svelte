@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import type {
     ContestProblem,
     ContentTypeDefinition,
@@ -8,9 +9,10 @@
   import type { ContentTemplate } from '@shirone-studio/runtime'
   import type { StudioApp } from './boot'
   import { normalizeOptions, resolveFieldOptions, type ResolvedOption } from './field-options'
+  import { contestProblemKey, inspectContestArticle } from './contest-article'
   import Select from './Select.svelte'
 
-  let { context, types, templates, platforms, detectPlatform, onclose, oncreated }: {
+  let { context, types, templates, platforms, detectPlatform, onclose, oncreated, appendTo, onappend }: {
     context: StudioApp['context']
     types: ContentTypeDefinition[]
     templates: ContentTemplate[]
@@ -19,6 +21,8 @@
     detectPlatform: (input: string) => string | null
     onclose: () => void
     oncreated: (type: ContentTypeDefinition, id: string) => void
+    appendTo?: { body: string; contestUrl: string }
+    onappend?: (problems: ContestProblem[], platform: string) => void
   } = $props()
 
   interface Entry {
@@ -70,11 +74,26 @@
   let fetchVersion = 0
 
   const selected = $derived(entries.find((entry) => entry.id === entryId))
+  const contestMode = $derived(Boolean(appendTo || selected?.contest))
   const availablePlatforms = $derived(
-    selected?.contest ? platforms.filter((adapter) => adapter.supportsContest) : platforms,
+    contestMode ? platforms.filter((adapter) => adapter.supportsContest) : platforms,
+  )
+  const existingProblems = $derived(appendTo ? inspectContestArticle(appendTo.body).problemKeys : new Set<string>())
+  const selectableProblems = $derived(
+    (contestProblems ?? []).filter((problem) => !existingProblems.has(contestProblemKey(problem.url))),
+  )
+  const chosenProblems = $derived(
+    selectableProblems.filter((problem) => selectedProblems.includes(problem.index)),
   )
   /** Options loaded from a content type, keyed by field. */
   let resolved = $state<Record<string, ResolvedOption[]>>({})
+
+  onMount(() => {
+    if (!appendTo?.contestUrl) return
+    platformInput = appendTo.contestUrl
+    const detected = detectedPlatform(platformInput)
+    if (detected) platformId = detected
+  })
 
   /** Values a form starts with, from the fields' `default` factories. */
   function initialValues(entry: Entry | undefined): Record<string, unknown> {
@@ -139,7 +158,7 @@
   function detectedPlatform(input: string) {
     // Both Luogu and Codeforces use numeric contest IDs. Respect the dropdown.
     if (
-      selected?.contest &&
+      contestMode &&
       (platformId === 'luogu' || platformId === 'codeforces') &&
       /^\d+$/.test(input.trim())
     ) return null
@@ -154,8 +173,8 @@
     if (adapter.id !== platformId) platformId = adapter.id
     const ref = adapter.parseInput(platformInput)
     const isContest = ref?.contestId !== undefined && ref.id === ref.contestId && !ref.index
-    if (!ref || isContest !== Boolean(selected?.contest)) {
-      platformMessage = selected?.contest ? '请输入比赛 ID 或整赛链接' : '请输入单题题号或题面链接'
+    if (!ref || isContest !== contestMode) {
+      platformMessage = contestMode ? '请输入比赛 ID 或整赛链接' : '请输入单题题号或题面链接'
       return
     }
     const version = ++fetchVersion
@@ -172,12 +191,12 @@
         adapter.id === 'luogu' && cookie ? { cookie } : undefined,
       )
       if (version !== fetchVersion) return
-      if (selected?.contest && !meta.contestProblems?.length) {
+      if (contestMode && !meta.contestProblems?.length) {
         platformMessage = '平台未返回比赛题目'
         return
       }
       contestProblems = meta.contestProblems
-      selectedProblems = contestProblems?.map((problem) => problem.index) ?? []
+      selectedProblems = selectableProblems.map((problem) => problem.index)
       values = {
         ...values,
         title: adapter.suggestTitle(meta),
@@ -212,6 +231,15 @@
 
   async function create() {
     if (platformBusy) return
+    if (appendTo) {
+      if (!chosenProblems.length) return
+      try {
+        onappend?.(chosenProblems, platformId)
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause)
+      }
+      return
+    }
     const entry = selected
     if (!entry) return
     const type = types.find((candidate) => candidate.id === entry.typeId)
@@ -228,7 +256,7 @@
           ? {
               ...values,
               contestPlatform: platformId,
-              contestProblems: contestProblems.filter((problem) => selectedProblems.includes(problem.index)),
+              contestProblems: chosenProblems,
             }
           : values
         const draft = template.build(context, input)
@@ -259,12 +287,13 @@
 </script>
 
 <div class="overlay" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="新建内容">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={appendTo ? '追加比赛题目' : '新建内容'}>
     <header>
-      <h2>新建内容</h2>
+      <h2>{appendTo ? '追加比赛题目' : '新建内容'}</h2>
       <button class="close" onclick={onclose} aria-label="关闭">×</button>
     </header>
 
+    {#if !appendTo}
     <label class="field">
       <span>模板 / 内容类型</span>
       <Select
@@ -278,8 +307,9 @@
     {#if selected?.description}
       <p class="hint">{selected.description}</p>
     {/if}
+    {/if}
 
-    {#if selected?.platform && availablePlatforms.length > 0}
+    {#if (appendTo || selected?.platform) && availablePlatforms.length > 0}
       <div class="platform-row">
         <Select
           value={platformId}
@@ -300,8 +330,11 @@
             const detected = detectedPlatform(platformInput)
             if (detected && detected !== platformId) platformId = detected
           }}
-          placeholder={selected.contest ? '比赛 ID 或整赛链接' : 'P2024 / 2261E / abc479_c / 题面 URL'}
-          aria-label={selected.contest ? '比赛 ID 或整赛链接' : '题号或链接'}
+          onkeydown={(event) => {
+            if (!event.isComposing && event.key === 'Enter' && !platformBusy) void fetchPlatform()
+          }}
+          placeholder={contestMode ? '比赛 ID 或整赛链接' : 'P2024 / 2261E / abc479_c / 题面 URL'}
+          aria-label={contestMode ? '比赛 ID 或整赛链接' : '题号或链接'}
           spellcheck="false"
         />
         <button class="secondary" disabled={platformBusy} onclick={fetchPlatform}>
@@ -314,27 +347,29 @@
       {#if platformMessage}<p class="hint">{platformMessage}</p>{/if}
     {/if}
 
-    {#if selected?.contest && contestProblems}
+    {#if contestMode && contestProblems}
       <fieldset class="contest-problems">
-        <legend>加入文章的题目（{selectedProblems.length}/{contestProblems.length}）</legend>
+        <legend>加入文章的题目（{chosenProblems.length}/{selectableProblems.length}）</legend>
         <div class="contest-actions">
-          <button onclick={() => (selectedProblems = contestProblems?.map((problem) => problem.index) ?? [])}>
+          <button disabled={selectableProblems.length === 0}
+            onclick={() => (selectedProblems = selectableProblems.map((problem) => problem.index))}>
             全选
           </button>
           <button onclick={() => (selectedProblems = [])}>清空</button>
         </div>
         <div class="problem-list">
           {#each contestProblems as problem (problem.index)}
+            {@const included = existingProblems.has(contestProblemKey(problem.url))}
             <label>
-              <input type="checkbox" bind:group={selectedProblems} value={problem.index} />
-              <span>{problem.index} {problem.title}</span>
+              <input type="checkbox" bind:group={selectedProblems} value={problem.index} disabled={included} />
+              <span>{problem.index} {problem.title}{included ? '（已在文章中）' : ''}</span>
             </label>
           {/each}
         </div>
       </fieldset>
     {/if}
 
-    {#each selected?.fields ?? [] as field}
+    {#each (appendTo ? [] : selected?.fields ?? []) as field}
       <label class="field">
         <span>
           {field.label}
@@ -379,7 +414,8 @@
 
     <footer>
       <button class="secondary" onclick={onclose}>取消</button>
-      <button class="primary" disabled={busy || platformBusy} onclick={create}>{busy ? '创建中…' : '创建'}</button>
+      <button class="primary" disabled={busy || platformBusy || (!!appendTo && !chosenProblems.length)}
+        onclick={create}>{appendTo ? '追加题目' : busy ? '创建中…' : '创建'}</button>
     </footer>
   </div>
 </div>

@@ -102,6 +102,10 @@ function problemHeading(problem: ContestProblem, platform: string): string {
   return `## [${label}](${problem.url})`
 }
 
+export function contestProblemSections(problems: ContestProblem[], platform: string): string {
+  return problems.map((problem) => contestSection(problemHeading(problem, platform))).join('\n')
+}
+
 const contest: ContentTemplate = {
   id: 'algorithm/contest',
   label: '整赛题解',
@@ -114,15 +118,17 @@ const contest: ContentTemplate = {
     const problems = input.contestProblems as ContestProblem[] | undefined
     const platform = asString(input, 'contestPlatform')
     const sections = problems
-      ? problems.map((problem) => contestSection(problemHeading(problem, platform)))
-      : [contestSection('## 题目 A'), contestSection('## 题目 B')]
+      ? contestProblemSections(problems, platform)
+      : [contestSection('## 题目 A'), contestSection('## 题目 B')].join('\n')
+    const source = asString(input, 'problemUrl')
     return baseDraft(
       input,
       '题解',
       [
         '（开场段：比赛性质、题量、赛时成绩、整体难度、本文覆盖范围。）',
         '',
-        ...sections,
+        ...(source ? [`> 比赛：[${asString(input, 'platformName')}](${source})`, ''] : []),
+        sections,
       ].join('\n'),
     )
   },

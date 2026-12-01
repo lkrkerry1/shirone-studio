@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import type {
+    ContestProblem,
     ContentDocument,
     ContentSummary,
     ContentTypeDefinition,
@@ -16,6 +17,7 @@
   import { resolveAssetPath } from './assets'
   import { reconcileSavedBuffer } from './document-save'
   import { matchesContent } from './content-search'
+  import { appendContestProblems, inspectContestArticle } from './contest-article'
   import {
     loadAutosave,
     loadInfoPanel,
@@ -50,6 +52,7 @@
   let templates = $state<ContentTemplate[]>([])
   let platforms = $state<PlatformAdapter[]>([])
   let showNew = $state(false)
+  let appendPath = $state('')
   let showGit = $state(false)
   let showSettings = $state(false)
   let current = $state<ContentDocument | null>(null)
@@ -110,6 +113,13 @@
   const lintCategory = $derived(
     typeof current?.frontmatter?.category === 'string' ? current.frontmatter.category : '',
   )
+  const contestUrl = $derived(appendPath && current?.path === appendPath
+    ? inspectContestArticle(body, current.id).url
+    : '')
+  const canAppendContest = $derived(current?.type === 'posts' &&
+    (lintCategory === '题解' || /^(cf-\d+|lg-\d+|at-(?:abc|arc|agc|ahc)-?\d+)$/.test(current.id)) &&
+    platforms.some((adapter) => adapter.supportsContest) &&
+    templates.some((template) => template.contest))
   let settingsVersion = $state(0)
   const lintEnabled = $derived.by(() => {
     // Recompute when the settings dialog writes a value.
@@ -562,7 +572,7 @@
 
   function handleKey(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' &&
-      !showNew && !showGit && !showSettings && !deleteTarget) {
+      !showNew && !appendPath && !showGit && !showSettings && !deleteTarget) {
       event.preventDefault()
       if (context && !loading) void showSearch()
       return
@@ -571,6 +581,13 @@
       event.preventDefault()
       void save()
     }
+  }
+
+  function appendProblems(problems: ContestProblem[], platform: string) {
+    if (!appendPath || current?.path !== appendPath) throw new Error('当前文章已切换。')
+    const next = appendContestProblems(body, problems, platform)
+    if (next !== body) updateFromEditor(richEditing ? next : composeSource(rawFrontmatter, next))
+    appendPath = ''
   }
 
   async function showSearch() {
@@ -782,6 +799,11 @@
           </div>
           <div class="docstatus">
             {dirty ? '未保存' : saveState || '已同步'}
+            {#if canAppendContest}
+              <button class="secondary compact" onclick={() => (appendPath = current?.path ?? '')}>
+                追加比赛题目
+              </button>
+            {/if}
             <button
               class="secondary compact"
               class:active={richEditing}
@@ -907,14 +929,16 @@
     <GitDialog {context} root={layout.root} onclose={() => (showGit = false)} />
   {/if}
 
-  {#if showNew && context}
+  {#if (showNew || appendPath) && context}
     <NewContentDialog
       {context}
       {types}
       {templates}
       {platforms}
       detectPlatform={(input) => context?.platforms.detect(input)?.id ?? null}
-      onclose={() => (showNew = false)}
+      appendTo={appendPath ? { body, contestUrl } : undefined}
+      onappend={appendProblems}
+      onclose={() => { showNew = false; appendPath = '' }}
       oncreated={async (type, id) => {
         showNew = false
         await refresh()
