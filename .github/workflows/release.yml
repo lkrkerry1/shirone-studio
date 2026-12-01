@@ -1,0 +1,126 @@
+name: Windows Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, such as v0.4.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      installer: ${{ steps.version.outputs.installer }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check tag format
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use a stable version tag in the form vMAJOR.MINOR.PATCH.'
+          }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Verify package versions
+        id: version
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          foreach ($file in 'package.json', 'apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json') {
+            if ((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).version -ne $version) {
+              throw "$file version does not match $env:RELEASE_TAG."
+            }
+          }
+          $cargo = Get-Content -LiteralPath 'apps/desktop/src-tauri/Cargo.toml' -Raw
+          if ($cargo -notmatch ('(?m)^version = "' + [regex]::Escape($version) + '"\s*$')) {
+            throw "Cargo.toml version does not match $env:RELEASE_TAG."
+          }
+          "tag=$env:RELEASE_TAG" >> $env:GITHUB_OUTPUT
+          "installer=Shirone-Studio-$version-windows-x64-setup.exe" >> $env:GITHUB_OUTPUT
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.6.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm --filter @shirone-studio/desktop check
+      - run: pnpm tauri build --bundles nsis --ci -- --locked
+      - name: Stage Windows installer
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.version.outputs.installer }}
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $source = "apps/desktop/src-tauri/target/release/bundle/nsis/Shirone Studio_${version}_x64-setup.exe"
+          New-Item -ItemType Directory -Path release | Out-Null
+          Copy-Item -LiteralPath $source -Destination "release/$env:INSTALLER" -ErrorAction Stop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: release/${{ steps.version.outputs.installer }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      INSTALLER: ${{ needs.build.outputs.installer }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-installer
+      - name: Publish GitHub Release
+        shell: pwsh
+        run: |
+          $asset = Get-Item -LiteralPath $env:INSTALLER -ErrorAction Stop
+          $result = gh release view $env:RELEASE_TAG --json assets,isDraft 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            if (($result -join [Environment]::NewLine) -notmatch '^release not found\s*$') {
+              throw ($result -join [Environment]::NewLine)
+            }
+            gh release create $env:RELEASE_TAG $asset.FullName --verify-tag --generate-notes --title "Shirone Studio $env:RELEASE_TAG"
+            exit $LASTEXITCODE
+          }
+          $release = $result | ConvertFrom-Json
+          $existing = $release.assets | Where-Object { $_.name -eq $asset.Name }
+          if ($existing) {
+            $digest = 'sha256:' + (Get-FileHash -LiteralPath $asset.FullName).Hash.ToLowerInvariant()
+            if ($existing.digest -ne $digest -or $existing.state -ne 'uploaded') {
+              throw 'A different installer already uses this release asset name.'
+            }
+          } else {
+            gh release upload $env:RELEASE_TAG $asset.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ($release.isDraft) {
+            gh release edit $env:RELEASE_TAG --draft=false
+            exit $LASTEXITCODE
+          }
