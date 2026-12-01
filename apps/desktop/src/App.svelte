@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import type {
     ContentDocument,
     ContentSummary,
@@ -15,6 +15,7 @@
   import { createApp, detectLayout, type StudioApp } from './boot'
   import { resolveAssetPath } from './assets'
   import { reconcileSavedBuffer } from './document-save'
+  import { matchesContent } from './content-search'
   import {
     loadAutosave,
     loadInfoPanel,
@@ -41,6 +42,11 @@
   let types = $state<ContentTypeDefinition[]>([])
   let editorExtensions = $state<Extension[]>([])
   let summaries = $state<Record<string, ContentSummary[]>>({})
+  let searchOpen = $state(false)
+  let searchQuery = $state('')
+  let draftsOnly = $state(false)
+  let searchIndex = $state(0)
+  let searchInput = $state<HTMLInputElement>()
   let templates = $state<ContentTemplate[]>([])
   let platforms = $state<PlatformAdapter[]>([])
   let showNew = $state(false)
@@ -71,6 +77,7 @@
   let saving = $state(false)
   let conflict = $state(false)
   let savedMtime = $state(0)
+  let openVersion = 0
   let closing = $state(false)
   /** Set when a close attempt could not save; the next close discards instead. */
   let discardOnClose = false
@@ -85,6 +92,18 @@
   let deleteError = $state('')
 
   const groups = $derived([...new Set(types.map((type) => type.group))])
+  const displayedSummaries = $derived(
+    searchOpen
+      ? Object.fromEntries(Object.entries(summaries).map(([id, items]) => [
+          id, items.filter((item) => matchesContent(item, searchQuery, draftsOnly)),
+        ]))
+      : summaries,
+  )
+  const searchResults = $derived(groups.flatMap((group) =>
+    types.filter((type) => type.group === group)
+      .flatMap((type) => (displayedSummaries[type.id] ?? []).map((item) => ({ type, item }))),
+  ))
+  const searchSelection = $derived(searchOpen ? searchResults[searchIndex]?.item : undefined)
   const currentType = $derived(
     current ? types.find((candidate) => candidate.id === current?.type) : undefined,
   )
@@ -542,9 +561,57 @@
   }
 
   function handleKey(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' &&
+      !showNew && !showGit && !showSettings && !deleteTarget) {
+      event.preventDefault()
+      if (context && !loading) void showSearch()
+      return
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
       void save()
+    }
+  }
+
+  async function showSearch() {
+    searchOpen = true
+    await tick()
+    searchInput?.focus()
+    searchInput?.select()
+  }
+
+  function closeSearch() {
+    searchOpen = false
+    searchQuery = ''
+    draftsOnly = false
+    searchIndex = 0
+  }
+
+  async function openFromSidebar(type: ContentTypeDefinition, item: ContentSummary) {
+    if (await open(type, item)) {
+      if (searchOpen) closeSearch()
+      await tick()
+      document.querySelector<HTMLElement>('.cm-content')?.focus()
+    }
+  }
+
+  function handleSearchKey(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeSearch()
+      return
+    }
+    if (!searchResults.length) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const result = searchResults[Math.min(searchIndex, searchResults.length - 1)]!
+      void openFromSidebar(result.type, result.item)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const offset = event.key === 'ArrowDown' ? 1 : -1
+      searchIndex = (searchIndex + offset + searchResults.length) % searchResults.length
+      void tick().then(() => document.getElementById('content-search-selection')?.scrollIntoView({ block: 'nearest' }))
     }
   }
 
@@ -631,12 +698,35 @@
 
   <div class="body">
     <aside class="sidebar">
+      {#if searchOpen}
+        <div class="sidebar-search">
+          <input
+            bind:this={searchInput}
+            bind:value={searchQuery}
+            oninput={() => (searchIndex = 0)}
+            onkeydown={handleSearchKey}
+            aria-label="查找标题、题号或标签"
+            placeholder="标题、题号或标签"
+            spellcheck="false"
+          />
+          <div class="search-actions">
+            <button class="secondary compact" aria-pressed={draftsOnly} class:active={draftsOnly}
+              onclick={() => { draftsOnly = !draftsOnly; searchIndex = 0; searchInput?.focus() }}>只看草稿</button>
+            <button class="secondary compact" onclick={closeSearch}>关闭</button>
+          </div>
+        </div>
+      {:else}
+        <button class="secondary sidebar-find" disabled={loading || !context} onclick={showSearch}
+          title="Ctrl+P" aria-keyshortcuts="Control+P">查找内容</button>
+      {/if}
       {#if loading}
         <div class="loading">加载中…</div>
+      {:else if searchOpen && searchResults.length === 0}
+        <p class="loading">没有匹配的内容</p>
       {:else}
         {#each groups as group}
           {@const groupTypes = types.filter(
-            (type) => type.group === group && (summaries[type.id]?.length ?? 0) > 0,
+            (type) => type.group === group && (displayedSummaries[type.id]?.length ?? 0) > 0,
           )}
           {#if groupTypes.length > 0}
             <section class="group">
@@ -644,11 +734,13 @@
               {#each groupTypes as type}
                 <div class="type">
                   <div class="type-label">{type.label}</div>
-                  {#each summaries[type.id] ?? [] as item}
+                  {#each displayedSummaries[type.id] ?? [] as item}
                     <button
                       class:active={current?.type === type.id && current?.id === item.id}
+                      class:search-selection={searchSelection === item}
+                      id={searchSelection === item ? 'content-search-selection' : undefined}
                       class="item"
-                      onclick={() => void open(type, item)}
+                      onclick={() => void openFromSidebar(type, item)}
                       oncontextmenu={(event) => {
                         event.preventDefault()
                         contextMenu = {
@@ -950,6 +1042,37 @@
     overflow: auto;
     padding: 12px;
     background: var(--surface-2);
+  }
+
+  .sidebar-find {
+    width: 100%;
+  }
+
+  .sidebar-search {
+    display: grid;
+    gap: 6px;
+  }
+
+  .sidebar-search input {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+  }
+
+  .search-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .item.search-selection {
+    border-color: var(--accent);
+    background: var(--surface);
   }
 
   .group h2 {
