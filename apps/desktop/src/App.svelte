@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import type {
+    CollectionEdit,
+    DataCollection,
+    PageSettings,
+    PageSettingsEdit,
     ContestProblem,
     ContentDocument,
     ContentSummary,
@@ -18,6 +22,7 @@
   import { reconcileSavedBuffer } from './document-save'
   import { matchesContent } from './content-search'
   import { appendContestProblems, inspectContestArticle } from './contest-article'
+  import { activeOutlineHeading, outlineBodyOffset, readDocumentOutline } from './document-outline'
   import {
     loadAutosave,
     loadInfoPanel,
@@ -31,6 +36,9 @@
   } from './settings'
   import { documentDirectory, pastedImageName, readFileBase64 } from './paste-image'
   import CodeEditor from './CodeEditor.svelte'
+  import DocumentOutline from './DocumentOutline.svelte'
+  import DataCollectionEditor from './DataCollectionEditor.svelte'
+  import PageSettingsEditor from './PageSettingsEditor.svelte'
   import ContentInfoPanel from './ContentInfoPanel.svelte'
   import NewContentDialog from './NewContentDialog.svelte'
   import PreviewPane from './PreviewPane.svelte'
@@ -62,7 +70,9 @@
   let error = $state('')
   let saveState = $state('')
   let showInfo = $state(loadInfoPanel())
-  let rightTab = $state<'info' | 'preview'>('info')
+  let rightTab = $state<'info' | 'preview' | 'outline'>('info')
+  let editor = $state<ReturnType<typeof CodeEditor>>()
+  let editorCursor = $state(0)
   let richEditing = $state(loadRichEditing())
   let originalBody = $state('')
   let frontmatterDirty = $state(false)
@@ -110,6 +120,13 @@
   const currentType = $derived(
     current ? types.find((candidate) => candidate.id === current?.type) : undefined,
   )
+  const collection = $derived(currentType?.collection ? current?.data as DataCollection | undefined : undefined)
+  const pageSettings = $derived(currentType?.pageSettings ? current?.data as PageSettings | undefined : undefined)
+  const supportsOutline = $derived(currentType?.kind === 'markdown-frontmatter' || currentType?.kind === 'markdown-plain')
+  const activeRightTab = $derived(rightTab === 'outline' && !supportsOutline ? 'info' : rightTab)
+  const outlineHeadings = $derived(showInfo && activeRightTab === 'outline' ? readDocumentOutline(body) : [])
+  const bodyOffset = $derived(outlineBodyOffset(rawFrontmatter, richEditing))
+  const activeOutline = $derived(activeOutlineHeading(outlineHeadings, editorCursor - bodyOffset))
   const lintCategory = $derived(
     typeof current?.frontmatter?.category === 'string' ? current.frontmatter.category : '',
   )
@@ -310,6 +327,26 @@
     current = { ...current, frontmatter: next }
     frontmatterDirty = true
     dirty = true
+  }
+
+  async function editCollection(edit: CollectionEdit) {
+    if (!current || !currentType?.collection || saving) throw new Error('页面正在保存，请稍候。')
+    const document = current
+    const next = await currentType.collection.edit(document, edit)
+    if (current !== document || saving) throw new Error('当前页面已变更，请重试。')
+    current = next
+    body = next.body ?? ''
+    dirty = body !== originalBody
+  }
+
+  async function editSettings(edit: PageSettingsEdit) {
+    if (!current || !context || !currentType?.pageSettings || saving) throw new Error('页面正在保存，请稍候。')
+    const document = current
+    const next = await currentType.pageSettings.edit(context, document, edit)
+    if (current !== document || saving) throw new Error('当前页面已变更，请重试。')
+    current = next
+    body = next.body ?? ''
+    dirty = body !== originalBody
   }
 
   /**
@@ -571,6 +608,11 @@
   }
 
   function handleKey(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && ['p', 's'].includes(event.key.toLowerCase()) &&
+      event.composedPath().some((target) => target instanceof HTMLDialogElement)) {
+      event.preventDefault()
+      return
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' &&
       !showNew && !appendPath && !showGit && !showSettings && !deleteTarget) {
       event.preventDefault()
@@ -759,6 +801,7 @@
                       class="item"
                       onclick={() => void openFromSidebar(type, item)}
                       oncontextmenu={(event) => {
+                        if (!type.remove) return
                         event.preventDefault()
                         contextMenu = {
                           x: event.clientX,
@@ -804,6 +847,7 @@
                 追加比赛题目
               </button>
             {/if}
+            {#if !collection && !pageSettings}
             <button
               class="secondary compact"
               class:active={richEditing}
@@ -818,6 +862,8 @@
             >
               {showInfo ? '收起属性' : '属性'}
             </button>
+            {/if}
+            {#if currentType?.remove}
             <button
               class="secondary compact danger"
               onclick={() => {
@@ -826,15 +872,27 @@
             >
               删除
             </button>
+            {/if}
           </div>
         </div>
+        {#if pageSettings}
+          {#key current.path}
+            <PageSettingsEditor settings={pageSettings} onapply={editSettings} />
+          {/key}
+        {:else if collection}
+          {#key current.path}
+            <DataCollectionEditor {collection} onedit={editCollection} />
+          {/key}
+        {:else}
         <div class="docbody" class:with-info={showInfo && !!currentType}>
           <div class="editor-column">
             <div class="editor">
               <CodeEditor
+                bind:this={editor}
                 value={richEditing ? body : sourceText}
                 docId={current.path}
                 onChange={updateFromEditor}
+                onCursorChange={(position) => (editorCursor = position)}
                 lintSource={lintEnabled
                   ? (text) =>
                       context?.lint.check(text, current?.type ?? 'posts', { category: lintCategory }) ??
@@ -853,16 +911,25 @@
             <aside class="info-column">
               <div class="right-tabs">
                 <button
-                  class:active={rightTab === 'info'}
+                  class:active={activeRightTab === 'info'}
+                  aria-pressed={activeRightTab === 'info'}
                   onclick={() => (rightTab = 'info')}>内容信息</button
                 >
                 <button
-                  class:active={rightTab === 'preview'}
+                  class:active={activeRightTab === 'preview'}
+                  aria-pressed={activeRightTab === 'preview'}
                   disabled={!currentType.supports.preview}
                   onclick={() => (rightTab = 'preview')}>预览</button
                 >
+                {#if supportsOutline}
+                  <button
+                    class:active={activeRightTab === 'outline'}
+                    aria-pressed={activeRightTab === 'outline'}
+                    onclick={() => (rightTab = 'outline')}
+                  >目录</button>
+                {/if}
               </div>
-              {#if rightTab === 'info'}
+              {#if activeRightTab === 'info'}
                 <div class="info-head">
                   <strong>{currentType.label}</strong>
                   {#if currentType.fields?.some((field) => field.key === 'updated')}
@@ -878,12 +945,19 @@
                   onChange={updateFrontmatter}
                   {context}
                 />
+              {:else if activeRightTab === 'outline'}
+                <DocumentOutline
+                  headings={outlineHeadings}
+                  active={activeOutline}
+                  onjump={(position) => editor?.jumpTo(bodyOffset + position)}
+                />
               {:else}
                 <PreviewPane html={previewHtml} resolveAsset={resolvePreviewAsset} />
               {/if}
             </aside>
           {/if}
         </div>
+        {/if}
       {/if}
     </main>
   </div>

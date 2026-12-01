@@ -20,6 +20,9 @@ export interface FieldDefinition {
     | 'object-list'
   group?: string
   required?: boolean
+  step?: number | 'any'
+  /** Object that owns this field in a TypeScript collection entry. */
+  sourceObject?: string
   placeholder?: string
   description?: string
   options?: FieldOption[]
@@ -72,6 +75,35 @@ export interface ContentDraft {
   data?: unknown
 }
 
+export interface DataCollection {
+  fields: FieldDefinition[]
+  entries: Record<string, unknown>[]
+  notice?: string
+}
+
+export interface PageCategory {
+  key: string
+  label: string
+  icon?: string
+  description?: string
+}
+
+export interface PageSettingsEdit {
+  values: Record<string, unknown>
+  categories?: (PageCategory & { originalKey?: string })[]
+}
+
+export interface PageSettings extends PageSettingsEdit {
+  fields: FieldDefinition[]
+  categoryDescription?: boolean
+  notice?: string
+}
+
+export type CollectionEdit =
+  | { kind: 'add'; values: Record<string, unknown> }
+  | { kind: 'update'; index: number; values: Record<string, unknown> }
+  | { kind: 'remove'; index: number }
+
 export interface NewContentProvider {
   id: string
   label: string
@@ -95,6 +127,8 @@ export interface ContentTypeDefinition {
     idFrom: 'filename' | 'directory' | 'field'
   }
   fields?: FieldDefinition[]
+  collection?: { edit(doc: ContentDocument, edit: CollectionEdit): Promise<ContentDocument> }
+  pageSettings?: { edit(ctx: unknown, doc: ContentDocument, edit: PageSettingsEdit): Promise<ContentDocument> }
   supports: {
     body: boolean
     frontmatter: boolean

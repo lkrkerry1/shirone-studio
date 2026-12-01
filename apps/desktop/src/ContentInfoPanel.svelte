@@ -143,6 +143,7 @@
       <input
         id={`fm-${field.key}`}
         type="number"
+        step={field.step}
         value={stringValue(field.key)}
         oninput={(event) =>
           update(field.key, event.currentTarget.value === '' ? undefined : Number(event.currentTarget.value))}

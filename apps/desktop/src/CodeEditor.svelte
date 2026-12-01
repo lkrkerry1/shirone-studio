@@ -16,6 +16,7 @@
     value,
     docId,
     onChange,
+    onCursorChange,
     lintSource,
     extensions = [],
     rich = false,
@@ -27,6 +28,7 @@
     value: string
     docId: string
     onChange: (value: string) => void
+    onCursorChange?: (position: number) => void
     lintSource?: (value: string) => LintDiagnostic[]
     /** Theme and other extensions contributed by the appearance plugin. */
     extensions?: Extension[]
@@ -48,6 +50,16 @@
   const richExtension = () => (rich ? richMarkdown({ resolveAsset, renderTable }) : [])
   const lintCompartment = new Compartment()
   let lintActive = false
+
+  export function jumpTo(position: number) {
+    if (!view) return
+    const anchor = Math.min(Math.max(position, 0), view.state.doc.length)
+    view.dispatch({
+      selection: { anchor },
+      effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+    })
+    view.focus()
+  }
 
   const lintExtension = () => {
     const source = lintSource
@@ -98,14 +110,19 @@
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) onChange(update.state.doc.toString())
+        if (update.docChanged || update.selectionSet) {
+          onCursorChange?.(update.state.selection.main.head)
+        }
       }),
     ]
     lintActive = lintSource !== undefined
+    lastDocId = docId
     view = new EditorView({
       state: EditorState.create({ doc: value, extensions: editorExtensions }),
       parent: host,
     })
     const editor = view
+    onCursorChange?.(editor.state.selection.main.head)
 
     // Images arrive as files, not text: store them and insert the Markdown the
     // callback returns. Clipboard images land at the cursor, drops where the
@@ -175,6 +192,7 @@
       lastDocId = docId
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
+        selection: { anchor: 0 },
       })
       return
     }
