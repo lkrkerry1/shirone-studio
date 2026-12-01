@@ -53,4 +53,19 @@ describe('algorithm post templates', () => {
       category: '随笔',
     })
   })
+
+  it('builds linked headings from selected contest problems and preserves their order', () => {
+    const body = contest.build(undefined, {
+      contestPlatform: 'atcoder',
+      contestProblems: [
+        { index: 'D', title: 'ABC|ABC|ABC', url: 'https://atcoder.jp/contests/abc485/tasks/abc485_d' },
+        { index: 'F', title: 'A [title]', url: 'https://atcoder.jp/contests/abc485/tasks/abc485_f' },
+      ],
+    }).body
+    expect(body?.match(/^## .+$/gm)).toEqual([
+      '## [D - ABC|ABC|ABC](https://atcoder.jp/contests/abc485/tasks/abc485_d)',
+      '## [F - A \\[title\\]](https://atcoder.jp/contests/abc485/tasks/abc485_f)',
+    ])
+    expect(contest.build(undefined, { contestProblems: [] }).body).not.toMatch(/^## /m)
+  })
 })

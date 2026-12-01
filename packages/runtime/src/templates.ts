@@ -10,6 +10,8 @@ export interface ContentTemplate {
   fields: FieldDefinition[]
   /** Show the platform / problem-number row for this template. */
   platform?: boolean
+  /** Import a contest and provide selected problems to build as `contestProblems`. */
+  contest?: boolean
   build(ctx: unknown, input: Record<string, unknown>): ContentDraft
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type {
+    ContestProblem,
     ContentTypeDefinition,
     FieldDefinition,
     PlatformAdapter,
@@ -29,6 +30,7 @@
     fields: FieldDefinition[]
     /** Whether this template wants the platform / problem row. */
     platform: boolean
+    contest?: boolean
   }
 
   const entries: Entry[] = $derived([
@@ -40,6 +42,7 @@
       typeId: template.contentType,
       fields: template.fields,
       platform: template.platform ?? false,
+      contest: template.contest,
     })),
     ...types.flatMap((type) =>
       (type.newContent ?? []).map((provider) => ({
@@ -62,8 +65,14 @@
   let platformInput = $state('')
   let platformBusy = $state(false)
   let platformMessage = $state('')
+  let contestProblems = $state<ContestProblem[] | undefined>(undefined)
+  let selectedProblems = $state<string[]>([])
+  let fetchVersion = 0
 
   const selected = $derived(entries.find((entry) => entry.id === entryId))
+  const availablePlatforms = $derived(
+    selected?.contest ? platforms.filter((adapter) => adapter.supportsContest) : platforms,
+  )
   /** Options loaded from a content type, keyed by field. */
   let resolved = $state<Record<string, ResolvedOption[]>>({})
 
@@ -114,20 +123,42 @@
   })
 
   $effect(() => {
-    if (!platformId && platforms.length > 0) platformId = platforms[0]!.id
+    if (!availablePlatforms.some((adapter) => adapter.id === platformId)) {
+      platformId = availablePlatforms[0]?.id ?? ''
+    }
   })
 
+  function resetPlatformFetch() {
+    fetchVersion++
+    platformBusy = false
+    platformMessage = ''
+    contestProblems = undefined
+    selectedProblems = []
+  }
+
+  function detectedPlatform(input: string) {
+    // Both Luogu and Codeforces use numeric contest IDs. Respect the dropdown.
+    if (
+      selected?.contest &&
+      (platformId === 'luogu' || platformId === 'codeforces') &&
+      /^\d+$/.test(input.trim())
+    ) return null
+    const detected = detectPlatform(input)
+    return availablePlatforms.some((adapter) => adapter.id === detected) ? detected : null
+  }
+
   async function fetchPlatform() {
-    // A pasted URL may belong to another platform than the selected one.
-    const detected = detectPlatform(platformInput)
-    const adapter = platforms.find((candidate) => candidate.id === (detected ?? platformId))
+    const detected = detectedPlatform(platformInput)
+    const adapter = availablePlatforms.find((candidate) => candidate.id === (detected ?? platformId))
     if (!adapter) return
     if (adapter.id !== platformId) platformId = adapter.id
     const ref = adapter.parseInput(platformInput)
-    if (!ref) {
-      platformMessage = '无法识别这个题号或 URL'
+    const isContest = ref?.contestId !== undefined && ref.id === ref.contestId && !ref.index
+    if (!ref || isContest !== Boolean(selected?.contest)) {
+      platformMessage = selected?.contest ? '请输入比赛 ID 或整赛链接' : '请输入单题题号或题面链接'
       return
     }
+    const version = ++fetchVersion
     try {
       platformBusy = true
       platformMessage = '获取中…'
@@ -140,6 +171,13 @@
         ref,
         adapter.id === 'luogu' && cookie ? { cookie } : undefined,
       )
+      if (version !== fetchVersion) return
+      if (selected?.contest && !meta.contestProblems?.length) {
+        platformMessage = '平台未返回比赛题目'
+        return
+      }
+      contestProblems = meta.contestProblems
+      selectedProblems = contestProblems?.map((problem) => problem.index) ?? []
       values = {
         ...values,
         title: adapter.suggestTitle(meta),
@@ -149,17 +187,20 @@
         platformName: adapter.name,
         problemId: meta.problemId,
       }
-      platformMessage = meta.contestTitle
-        ? `已识别整赛：${meta.displayTitle}`
+      platformMessage = contestProblems
+        ? `已获取 ${contestProblems.length} 道题`
         : `已填入：${meta.displayTitle}`
     } catch (cause) {
-      platformMessage = cause instanceof Error ? cause.message : String(cause)
+      if (version === fetchVersion) {
+        platformMessage = cause instanceof Error ? cause.message : String(cause)
+      }
     } finally {
-      platformBusy = false
+      if (version === fetchVersion) platformBusy = false
     }
   }
 
   function choose(id: string) {
+    resetPlatformFetch()
     entryId = id
     values = initialValues(entries.find((entry) => entry.id === id))
     error = ''
@@ -170,6 +211,7 @@
   }
 
   async function create() {
+    if (platformBusy) return
     const entry = selected
     if (!entry) return
     const type = types.find((candidate) => candidate.id === entry.typeId)
@@ -180,9 +222,16 @@
     if (entry.kind === 'template') {
       const template = templates.find((candidate) => `template:${candidate.id}` === entry.id)
       if (!template) return
-      const draft = template.build(context, values)
       try {
         busy = true
+        const input = contestProblems
+          ? {
+              ...values,
+              contestPlatform: platformId,
+              contestProblems: contestProblems.filter((problem) => selectedProblems.includes(problem.index)),
+            }
+          : values
+        const draft = template.build(context, input)
         const doc = await type.create(context, draft)
         oncreated(type, doc.id)
       } catch (cause) {
@@ -230,24 +279,29 @@
       <p class="hint">{selected.description}</p>
     {/if}
 
-    {#if selected?.platform && platforms.length > 0}
+    {#if selected?.platform && availablePlatforms.length > 0}
       <div class="platform-row">
         <Select
           value={platformId}
           ariaLabel="平台"
-          options={platforms.map((platform) => ({ value: platform.id, label: platform.name }))}
-          onchange={(next) => (platformId = next)}
+          options={availablePlatforms.map((platform) => ({ value: platform.id, label: platform.name }))}
+          onchange={(next) => {
+            if (next === platformId) return
+            platformId = next
+            resetPlatformFetch()
+          }}
         />
         <input
           value={platformInput}
           oninput={(event) => {
             platformInput = event.currentTarget.value
+            resetPlatformFetch()
             // Switch the platform as soon as a URL gives it away.
-            const detected = detectPlatform(platformInput)
+            const detected = detectedPlatform(platformInput)
             if (detected && detected !== platformId) platformId = detected
           }}
-          placeholder="P2024 / 2261E / abc479_c / 题面 URL"
-          aria-label="题号或链接"
+          placeholder={selected.contest ? '比赛 ID 或整赛链接' : 'P2024 / 2261E / abc479_c / 题面 URL'}
+          aria-label={selected.contest ? '比赛 ID 或整赛链接' : '题号或链接'}
           spellcheck="false"
         />
         <button class="secondary" disabled={platformBusy} onclick={fetchPlatform}>
@@ -255,9 +309,29 @@
         </button>
       </div>
       {#if platformId === 'luogu'}
-        <p class="hint">洛谷 Cookie 在「设置 → 平台抓取」里配置，用于抓取题目标签。</p>
+        <p class="hint">洛谷 Cookie 可在「设置 → 平台抓取」里配置，用于访问需要登录的内容。</p>
       {/if}
       {#if platformMessage}<p class="hint">{platformMessage}</p>{/if}
+    {/if}
+
+    {#if selected?.contest && contestProblems}
+      <fieldset class="contest-problems">
+        <legend>加入文章的题目（{selectedProblems.length}/{contestProblems.length}）</legend>
+        <div class="contest-actions">
+          <button onclick={() => (selectedProblems = contestProblems?.map((problem) => problem.index) ?? [])}>
+            全选
+          </button>
+          <button onclick={() => (selectedProblems = [])}>清空</button>
+        </div>
+        <div class="problem-list">
+          {#each contestProblems as problem (problem.index)}
+            <label>
+              <input type="checkbox" bind:group={selectedProblems} value={problem.index} />
+              <span>{problem.index} {problem.title}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
     {/if}
 
     {#each selected?.fields ?? [] as field}
@@ -305,7 +379,7 @@
 
     <footer>
       <button class="secondary" onclick={onclose}>取消</button>
-      <button class="primary" disabled={busy} onclick={create}>{busy ? '创建中…' : '创建'}</button>
+      <button class="primary" disabled={busy || platformBusy} onclick={create}>{busy ? '创建中…' : '创建'}</button>
     </footer>
   </div>
 </div>
@@ -389,6 +463,40 @@
     grid-template-columns: 140px minmax(0, 1fr) auto;
     gap: 6px;
     margin-bottom: 8px;
+  }
+
+  .contest-problems {
+    min-width: 0;
+    margin: 0 0 10px;
+    padding: 6px 9px 9px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .contest-actions {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .problem-list {
+    display: grid;
+    gap: 4px;
+    max-height: 170px;
+    overflow: auto;
+  }
+
+  .problem-list label {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .problem-list input {
+    accent-color: var(--accent);
   }
 
   .required {

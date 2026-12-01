@@ -1,4 +1,5 @@
 import type {
+  ContestProblem,
   FetchOptions,
   HostBridge,
   PlatformAdapter,
@@ -13,8 +14,13 @@ function decodeEntities(value: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(x[\da-f]+|\d+);/gi, (entity, code: string) => {
+      const hexadecimal = code[0]?.toLowerCase() === 'x'
+      const point = Number.parseInt(hexadecimal ? code.slice(1) : code, hexadecimal ? 16 : 10)
+      return point <= 0x10ffff ? String.fromCodePoint(point) : entity
+    })
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -22,6 +28,26 @@ function decodeEntities(value: string): string {
 function htmlTitle(html: string): string {
   const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)
   return match ? decodeEntities(match[1] ?? '') : ''
+}
+
+interface LuoguContestData {
+  contest?: { name?: string }
+  contestProblems?: Array<{ no?: string; problem?: { pid?: string; name?: string } }>
+}
+
+function luoguContestData(html: string): LuoguContestData | undefined {
+  const context = /<script\b[^>]*\bid=["']lentille-context["'][^>]*>([\s\S]*?)<\/script>/i.exec(html)
+  const response = JSON.parse(context?.[1] ?? '{}') as { data?: LuoguContestData }
+  return response.data
+}
+
+function luoguContestTitle(name: string): string {
+  const title = name.replace(/^洛谷\s*/, '')
+  const prefix = /^(?:[〖【[(]\s*)?(LGR-\d+)(?:\s*-\s*Div\.?\s*(\d+(?:\s*\+\s*\d+)*))?(?=\s|$|[\])]|[^\x00-\x7f])(?:\s*[〗】\])])?/i.exec(title)
+  if (!prefix) return '洛谷 ' + title + ' 做题记录'
+  const event = title.slice(prefix[0].length).trim().replace(/^洛谷\s*/, '')
+  const division = prefix[2] ? '(Div. ' + prefix[2].replace(/\s/g, '') + ')' : ''
+  return ['洛谷', prefix[1]!.toUpperCase(), division, event, '做题记录'].filter(Boolean).join(' ')
 }
 
 function contestSlug(contestId: string): string {
@@ -34,13 +60,23 @@ const luogu: PlatformAdapter = {
   id: 'luogu',
   name: '洛谷',
   slugPrefix: 'lg-',
-  supportsContest: false,
+  supportsContest: true,
   matches(input) {
     const text = input.trim()
     return /luogu\.com\.cn/i.test(text) || /^[A-Z]\d+[A-Za-z0-9]*$/.test(text)
   },
   parseInput(input) {
     const text = input.trim()
+    const contestUrl = /^(?:https?:\/\/)?(?:www\.)?luogu\.com\.cn\/contest\/(\d+)(?:\/)?(?:[?#].*)?$/i.exec(text)
+    const contestId = contestUrl?.[1] ?? (/^\d+$/.test(text) ? text : undefined)
+    if (contestId) {
+      return {
+        platform: 'luogu',
+        id: contestId,
+        contestId,
+        url: 'https://www.luogu.com.cn/contest/' + contestId,
+      }
+    }
     const url = /luogu\.com\.cn\/problem\/([A-Za-z]+\d+[A-Za-z0-9]*)/i.exec(text)
     const id = url?.[1] ?? (/^[A-Za-z]+\d+[A-Za-z0-9]*$/.test(text) ? text : '')
     if (!id) return null
@@ -54,7 +90,37 @@ const luogu: PlatformAdapter = {
   ): Promise<ProblemMeta> {
     const html = await host.httpFetch(ref.url, { cookie: options?.cookie })
     const raw = htmlTitle(html).replace(/\s*-\s*洛谷\s*$/i, '')
-    const title = raw || ref.id
+    if (ref.contestId) {
+      const data = luoguContestData(html)
+      const name = data?.contest?.name?.trim() || raw
+      const problems = data?.contestProblems
+      if (!name || !Array.isArray(problems) || !problems.length) {
+        throw new Error('洛谷未返回比赛题目，请检查比赛是否开放或设置中的 Cookie 是否有效。')
+      }
+      const contestProblems = problems.map(({ no, problem }) => {
+        if (!no || !problem?.pid || !problem.name) {
+          throw new Error('洛谷返回的比赛题目信息不完整。')
+        }
+        const title = problem.name.replace(/^\[(?:LGR-\d+[^\]]*|[^\]]+-[A-Z]\d*)\]\s+/i, '')
+        return {
+          index: no,
+          title,
+          url: 'https://www.luogu.com.cn/problem/' + encodeURIComponent(problem.pid),
+        }
+      })
+      return {
+        platform: 'luogu',
+        problemId: ref.id,
+        contestId: ref.contestId,
+        title: name,
+        displayTitle: name,
+        contestTitle: name,
+        contestProblems,
+        url: ref.url,
+        tags: ['洛谷', '模拟赛'],
+      }
+    }
+    const title = raw.replace(new RegExp('^' + ref.id + '(?:\\s+|$)', 'i'), '') || ref.id
     // Tag names need a login: the page only carries numeric ids, and the list
     // pages that render the names are behind Luogu's anti-bot cookies.
     const names: string[] = []
@@ -75,7 +141,7 @@ const luogu: PlatformAdapter = {
       platform: 'luogu',
       problemId: ref.id,
       title,
-      displayTitle: `洛谷 ${title}`,
+      displayTitle: title === ref.id ? ref.id : ref.id + ' ' + title,
       url: ref.url,
       tags: ['洛谷', ...names],
     }
@@ -84,7 +150,7 @@ const luogu: PlatformAdapter = {
     return `lg-${meta.problemId.toLowerCase()}`
   },
   suggestTitle(meta) {
-    return meta.displayTitle
+    return meta.contestTitle ? luoguContestTitle(meta.contestTitle) : meta.displayTitle
   },
   suggestedTags(meta) {
     return meta.tags ?? ['洛谷']
@@ -99,17 +165,23 @@ interface CodeforcesProblem {
 }
 
 interface CodeforcesContestResponse {
+  status?: string
+  comment?: string
   result?: {
     contest?: { id?: number; name?: string }
     problems?: CodeforcesProblem[]
   }
 }
 
+function codeforcesDivision(name: string): string | undefined {
+  return /Div\.?\s*(\d+(?:\s*\+\s*\d+)*)/i.exec(name)?.[1]?.replace(/\s/g, '')
+}
+
 /** Tags a contest name implies, e.g. "Codeforces Round 2272 (Div. 2)". */
 function codeforcesContestTags(name: string): string[] {
   const tags = ['Codeforces', '模拟赛']
-  const division = /Div\.?\s*(\d)/i.exec(name)
-  if (division) tags.push(`Div. ${division[1]}`)
+  const division = codeforcesDivision(name)
+  if (division) tags.push('Div. ' + division)
   if (/educational/i.test(name)) tags.push('Educational Round')
   if (/global round/i.test(name)) tags.push('Global Round')
   return tags
@@ -123,15 +195,15 @@ const codeforces: PlatformAdapter = {
   matches(input) {
     const text = input.trim()
     return (
-      /codeforces\.com/i.test(text) || /^\d+[A-Z]\d?$/i.test(text) || /^\d+$/.test(text)
+      /codeforces\.com/i.test(text) || /^\d+\s*[A-Z]\d*$/i.test(text) || /^\d+$/.test(text)
     )
   },
   parseInput(input) {
     const text = input.trim()
-    const url = /codeforces\.com\/(?:contest|problemset\/problem)\/(\d+)\/(?:problem\/)?([A-Z]\d?)/i.exec(
-      text,
-    )
-    const bare = /^(\d+)\s*([A-Z]\d?)$/i.exec(text)
+    const contestProblem = /codeforces\.com\/contest\/(\d+)\/problem\/([A-Z]\d*)(?:[/?#]|$)/i.exec(text)
+    const problemsetProblem = /codeforces\.com\/problemset\/problem\/(\d+)\/([A-Z]\d*)(?:[/?#]|$)/i.exec(text)
+    const url = contestProblem ?? problemsetProblem
+    const bare = /^(\d+)\s*([A-Z]\d*)$/i.exec(text)
     const contestId = url?.[1] ?? bare?.[1]
     const index = (url?.[2] ?? bare?.[2])?.toUpperCase()
     if (contestId && index) {
@@ -159,12 +231,20 @@ const codeforces: PlatformAdapter = {
   },
   async fetchProblem(host: HostBridge, ref: ProblemRef): Promise<ProblemMeta> {
     if (!ref.index) {
-      // Contest-level metadata: name (and the problems we will use later).
       const body = await host.httpFetch(
         `https://codeforces.com/api/contest.standings?contestId=${ref.contestId}`,
       )
       const parsed = JSON.parse(body) as CodeforcesContestResponse
-      const name = parsed.result?.contest?.name ?? `Codeforces ${ref.contestId}`
+      if (parsed.status === 'FAILED') throw new Error(parsed.comment || 'Codeforces 获取比赛失败。')
+      const name = parsed.result?.contest?.name
+      const problems = parsed.result?.problems
+      if (!name || !Array.isArray(problems) || !problems.length) {
+        throw new Error('Codeforces 未返回完整的比赛和题目列表。')
+      }
+      const contestProblems = problems.map(({ index, name: title }) => {
+        if (!index || !title) throw new Error('Codeforces 返回的比赛题目信息不完整。')
+        return { index, title, url: ref.url + '/problem/' + encodeURIComponent(index) }
+      })
       return {
         platform: 'codeforces',
         problemId: String(ref.contestId),
@@ -172,6 +252,7 @@ const codeforces: PlatformAdapter = {
         title: name,
         displayTitle: name,
         contestTitle: name,
+        contestProblems,
         url: ref.url,
         tags: codeforcesContestTags(name),
       }
@@ -199,11 +280,27 @@ const codeforces: PlatformAdapter = {
     return index ? `cf-${meta.contestId ?? ''}${index}` : `cf-${meta.contestId ?? ''}`
   },
   suggestTitle(meta) {
-    return meta.displayTitle
+    if (!meta.contestTitle) return meta.displayTitle
+    const division = codeforcesDivision(meta.contestTitle)
+    return 'CF' + meta.contestId + (division ? ' (Div. ' + division + ')' : '') + ' 做题记录'
   },
   suggestedTags(meta) {
     return meta.tags ?? ['Codeforces']
   },
+}
+
+function atcoderTasks(html: string, contestId: string): ContestProblem[] {
+  const problems: ContestProblem[] = []
+  const prefix = '/contests/' + contestId + '/tasks/'
+  for (const [, row] of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const links = [...row!.matchAll(/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)]
+    const [indexLink, titleLink] = links.filter((link) => link[1]!.startsWith(prefix))
+    if (!indexLink || !titleLink || indexLink[1] !== titleLink[1]) continue
+    const index = decodeEntities(indexLink[2]!.replace(/<[^>]+>/g, ''))
+    const title = decodeEntities(titleLink[2]!.replace(/<[^>]+>/g, ''))
+    if (index && title) problems.push({ index, title, url: 'https://atcoder.jp' + indexLink[1] })
+  }
+  return problems
 }
 
 const atcoder: PlatformAdapter = {
@@ -221,7 +318,7 @@ const atcoder: PlatformAdapter = {
   },
   parseInput(input) {
     const text = input.trim()
-    const url = /atcoder\.jp\/contests\/([^/]+)\/tasks\/([^/?#]+)/i.exec(text)
+    const url = /atcoder\.jp\/contests\/([a-z\d_-]+)\/tasks\/([a-z\d_-]+)/i.exec(text)
     const bare = /^([a-z0-9]+)_([a-z]\d?)$/i.exec(text)
     const contestId = url?.[1] ?? bare?.[1]
     const task = url?.[2] ?? bare?.[0]
@@ -236,7 +333,7 @@ const atcoder: PlatformAdapter = {
       }
     }
     // Contest URL: /contests/<id> without a task.
-    const contestUrl = /atcoder\.jp\/contests\/([^/?#]+)(?:[/?#]|$)/i.exec(text)
+    const contestUrl = /atcoder\.jp\/contests\/([a-z\d_-]+)(?:[/?#]|$)/i.exec(text)
     const contestOnly = contestUrl?.[1] ?? (/^[a-z]{2,}\d{2,}$/i.test(text) ? text : undefined)
     if (!contestOnly) return null
     return {
@@ -247,9 +344,11 @@ const atcoder: PlatformAdapter = {
     }
   },
   async fetchProblem(host: HostBridge, ref: ProblemRef): Promise<ProblemMeta> {
-    if (!ref.index) {
-      const html = await host.httpFetch(ref.url)
-      const name = htmlTitle(html).replace(/\s*-\s*AtCoder\s*$/i, '') || ref.id
+    if (ref.id === ref.contestId) {
+      const html = await host.httpFetch(ref.url + '/tasks?lang=en')
+      const name = htmlTitle(html).replace(/^Tasks\s*-\s*/i, '').replace(/\s*-\s*AtCoder\s*$/i, '') || ref.id
+      const contestProblems = atcoderTasks(html, ref.id)
+      if (!contestProblems.length) throw new Error('AtCoder 未返回比赛题目，请检查比赛是否开放。')
       const tags = ['AtCoder', '模拟赛']
       if (/beginner/i.test(name)) tags.push('ABC')
       if (/regular/i.test(name)) tags.push('ARC')
@@ -261,21 +360,24 @@ const atcoder: PlatformAdapter = {
         title: name,
         displayTitle: name,
         contestTitle: name,
+        contestProblems,
         url: ref.url,
         tags,
       }
     }
     const html = await host.httpFetch(ref.url)
-    const raw = htmlTitle(html)
-    const name = raw.replace(/^[A-Z]\d?\s*-\s*/, '') || ref.id
+    const raw = htmlTitle(html).replace(/\s*-\s*AtCoder\s*$/i, '')
+    const taskTitle = /^([A-Z]\d*|\d+)\s*-\s*(.*)$/.exec(raw)
+    const name = taskTitle?.[2] || raw || ref.id
+    const index = taskTitle?.[1] || ref.index
     const contest = (ref.contestId ?? '').toUpperCase()
     return {
       platform: 'atcoder',
       problemId: ref.id,
       contestId: ref.contestId,
-      index: ref.index,
+      index,
       title: name,
-      displayTitle: `AtCoder ${contest} ${ref.index ?? ''} ${name}`.replace(/\s+/g, ' ').trim(),
+      displayTitle: [contest, index, name, '题解'].filter(Boolean).join(' '),
       url: ref.url,
       tags: ['AtCoder'],
     }
@@ -287,7 +389,10 @@ const atcoder: PlatformAdapter = {
       : `at-${contestSlug(meta.contestId ?? '')}`
   },
   suggestTitle(meta) {
-    return meta.displayTitle
+    if (!meta.contestTitle) return meta.displayTitle
+    const shortName = /^(ABC|ARC|AGC)(\d+)$/i.exec(meta.contestId ?? '')
+    const name = shortName ? shortName[1]!.toUpperCase() + ' ' + shortName[2] : meta.contestTitle
+    return name + ' 做题记录'
   },
   suggestedTags(meta) {
     return meta.tags ?? ['AtCoder']

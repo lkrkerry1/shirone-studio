@@ -42,7 +42,7 @@ describe('platform adapters', () => {
       hostWith('<title>P2024 [NOI2001] 食物链 - 洛谷</title>'),
       luogu.parseInput('P2024')!,
     )
-    expect(meta.displayTitle).toBe('洛谷 P2024 [NOI2001] 食物链')
+    expect(luogu.suggestTitle(meta)).toBe('P2024 [NOI2001] 食物链')
     expect(luogu.suggestSlug(meta)).toBe('lg-p2024')
     expect(luogu.suggestedTags(meta)).toEqual(['洛谷'])
   })
@@ -76,7 +76,7 @@ describe('platform adapters', () => {
       hostWith('<title>C - Bento Packing</title>'),
       atcoder.parseInput('abc479_c')!,
     )
-    expect(meta.displayTitle).toBe('AtCoder ABC479 C Bento Packing')
+    expect(atcoder.suggestTitle(meta)).toBe('ABC479 C Bento Packing 题解')
     expect(atcoder.suggestSlug(meta)).toBe('at-abc-479-c')
   })
 
@@ -114,12 +114,17 @@ describe('platform adapters', () => {
     expect(ref.contestId).toBe('2272')
     expect(ref.index).toBeUndefined()
     expect(codeforces.parseInput('2272')?.contestId).toBe('2272')
+    expect(codeforces.parseInput('https://codeforces.com/contest/2272/standings')).toEqual(ref)
     expect(codeforces.supportsContest).toBe(true)
 
     const meta = await codeforces.fetchProblem(
       hostWith(
         JSON.stringify({
-          result: { contest: { id: 2272, name: 'Codeforces Round 2272 (Div. 2)' } },
+          status: 'OK',
+          result: {
+            contest: { id: 2272, name: 'Codeforces Round 2272 (Div. 2)' },
+            problems: [{ index: 'A', name: 'Maximize One MEX' }, { index: 'D2', name: 'Example' }],
+          },
         }),
       ),
       ref,
@@ -128,7 +133,13 @@ describe('platform adapters', () => {
     expect(meta.contestTitle).toBe('Codeforces Round 2272 (Div. 2)')
     expect(meta.tags).toEqual(['Codeforces', '模拟赛', 'Div. 2'])
     expect(codeforces.suggestSlug(meta)).toBe('cf-2272')
-    expect(codeforces.suggestTitle(meta)).toBe('Codeforces Round 2272 (Div. 2)')
+    expect(codeforces.suggestTitle(meta)).toBe('CF2272 (Div. 2) 做题记录')
+    expect(meta.contestProblems?.map(({ index, url }) => [index, url])).toEqual([
+      ['A', 'https://codeforces.com/contest/2272/problem/A'],
+      ['D2', 'https://codeforces.com/contest/2272/problem/D2'],
+    ])
+    expect(codeforces.suggestTitle({ ...meta, contestTitle: 'Round (Div. 1 + 2)' }))
+      .toBe('CF2272 (Div. 1+2) 做题记录')
   })
 
   it('recognises AtCoder contest URLs', async () => {
@@ -136,11 +147,49 @@ describe('platform adapters', () => {
     expect(ref.contestId).toBe('abc479')
     expect(ref.index).toBeUndefined()
     const meta = await atcoder.fetchProblem(
-      hostWith('<title>AtCoder Beginner Contest 479 - AtCoder</title>'),
+      hostWith(
+        '<title>Tasks - AtCoder Beginner Contest 479</title>' +
+        '<table><tr><td><a href="/contests/abc479/tasks/abc479_c">C</a></td>' +
+        '<td><a href="/contests/abc479/tasks/abc479_c">Bento &amp; Packing</a></td></tr></table>',
+      ),
       ref,
     )
     expect(meta.displayTitle).toBe('AtCoder Beginner Contest 479')
     expect(meta.tags).toEqual(['AtCoder', '模拟赛', 'ABC'])
     expect(atcoder.suggestSlug(meta)).toBe('at-abc-479')
+    expect(atcoder.suggestTitle(meta)).toBe('ABC 479 做题记录')
+    expect(meta.contestProblems).toEqual([
+      { index: 'C', title: 'Bento & Packing', url: 'https://atcoder.jp/contests/abc479/tasks/abc479_c' },
+    ])
+  })
+
+  it('imports Luogu contest problems in order and formats LGR and ordinary titles', async () => {
+    const ref = luogu.parseInput('https://www.luogu.com.cn/contest/296670?from=home')!
+    expect(ref).toEqual(luogu.parseInput('296670'))
+    const data = {
+      contest: { name: 'CXOI Round 7' },
+      contestProblems: [
+        { no: 'A', problem: { pid: 'P17796', name: '[CXOI R7-A] 追忆岁月' } },
+        { no: 'B', problem: { pid: 'P17797', name: '[CXOI R7-B1] 晴涵梦（Easy Version）' } },
+      ],
+    }
+    const host = hostWith('<script type="application/json" id="lentille-context">' +
+      JSON.stringify({ data }) + '</script>')
+    const meta = await luogu.fetchProblem(host, ref)
+    expect(luogu.suggestSlug(meta)).toBe('lg-296670')
+    expect(luogu.suggestTitle(meta)).toBe('洛谷 CXOI Round 7 做题记录')
+    expect(luogu.suggestTitle({ ...meta, contestTitle: '〖LGR-318-Div.2〗洛谷 12 月月赛 I' }))
+      .toBe('洛谷 LGR-318 (Div. 2) 12 月月赛 I 做题记录')
+    expect(luogu.suggestTitle({ ...meta, contestTitle: '洛谷 12 月月赛 I' }))
+      .toBe('洛谷 12 月月赛 I 做题记录')
+    expect(meta.contestProblems).toEqual([
+      { index: 'A', title: '追忆岁月', url: 'https://www.luogu.com.cn/problem/P17796' },
+      { index: 'B', title: '晴涵梦（Easy Version）', url: 'https://www.luogu.com.cn/problem/P17797' },
+    ])
+  })
+
+  it('reports when the Luogu contest does not expose any problems', async () => {
+    await expect(luogu.fetchProblem(hostWith('<title>洛谷</title>'), luogu.parseInput('296670')!))
+      .rejects.toThrow('洛谷未返回比赛题目')
   })
 })

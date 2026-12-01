@@ -16,8 +16,15 @@ export interface ProblemMeta {
   title: string
   displayTitle: string
   contestTitle?: string
+  contestProblems?: ContestProblem[]
   url: string
   tags?: string[]
+}
+
+export interface ContestProblem {
+  index: string
+  title: string
+  url: string
 }
 
 /** Optional context for a fetch, e.g. a site login cookie for tag scraping. */

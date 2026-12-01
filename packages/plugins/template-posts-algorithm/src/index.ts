@@ -1,7 +1,7 @@
 import { definePlugin } from '@shirone-studio/kernel'
 import type { Context } from '@shirone-studio/kernel'
 import '@shirone-studio/runtime'
-import type { ContentDraft, FieldDefinition } from '@shirone-studio/contracts'
+import type { ContestProblem, ContentDraft, FieldDefinition } from '@shirone-studio/contracts'
 import type { ContentTemplate } from '@shirone-studio/runtime'
 
 const commonFields: FieldDefinition[] = [
@@ -90,6 +90,18 @@ const singleProblem: ContentTemplate = {
   },
 }
 
+function contestSection(heading: string): string {
+  return [heading, '', '**题意：** ', '', '思路：', '', '```cpp', '', '```', ''].join('\n')
+}
+
+function problemHeading(problem: ContestProblem, platform: string): string {
+  const separator = platform === 'codeforces' ? '. ' : platform === 'atcoder' ? ' - ' : ' '
+  const label = (problem.index + separator + problem.title)
+    .replace(/\s+/g, ' ')
+    .replace(/[\\[\]`*_<>~&]/g, '\\$&')
+  return `## [${label}](${problem.url})`
+}
+
 const contest: ContentTemplate = {
   id: 'algorithm/contest',
   label: '整赛题解',
@@ -97,29 +109,20 @@ const contest: ContentTemplate = {
   description: '开场段 + 多题小节骨架',
   fields: [...commonFields, ...seriesFields],
   platform: true,
+  contest: true,
   build(_ctx, input) {
+    const problems = input.contestProblems as ContestProblem[] | undefined
+    const platform = asString(input, 'contestPlatform')
+    const sections = problems
+      ? problems.map((problem) => contestSection(problemHeading(problem, platform)))
+      : [contestSection('## 题目 A'), contestSection('## 题目 B')]
     return baseDraft(
       input,
       '题解',
       [
         '（开场段：比赛性质、题量、赛时成绩、整体难度、本文覆盖范围。）',
         '',
-        '## 题目 A',
-        '',
-        '**题意：** ',
-        '',
-        '思路：',
-        '',
-        '```cpp',
-        '',
-        '```',
-        '',
-        '## 题目 B',
-        '',
-        '**题意：** ',
-        '',
-        '思路：',
-        '',
+        ...sections,
       ].join('\n'),
     )
   },
