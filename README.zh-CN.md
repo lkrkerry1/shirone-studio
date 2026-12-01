@@ -95,7 +95,7 @@ TEMP=.tmp TMP=.tmp pnpm build
 ## 使用
 
 1. 把工作区根目录设为博客仓库（包含 `shirones/content` 或 `src/content` 的目录）。
-2. 在侧栏选择文章。编辑器只显示正文 Markdown，frontmatter 在右侧「属性」面板编辑。
+2. 在侧栏选择文章，或按 Ctrl+P 搜索标题、slug 和标签，支持只看草稿。右侧「属性」面板可编辑 frontmatter。
 3. `Ctrl+S` 保存；自动保存默认开启。正文变化且非草稿、`published` 不在未来时，`updated` 会
    自动维护——关掉「自动修改于」即可手改。
 4. 「新建」提供各类模板；算法模板可先选平台、填题号/链接，拉取标题、slug 与标签再创建。
@@ -104,6 +104,10 @@ TEMP=.tmp TMP=.tmp pnpm build
    `/images/...` 在 `public/` 下解析。
 7. 顶栏「Git」查看变更、看 diff、提交与推送。
 8. 「插件」查看已加载插件；核心内容插件锁定，可选插件可即时启停。
+
+打开已有整赛题解后，可以在文档栏点击「追加比赛题目」。获取题目列表后，原文中已有题目链接的小节会标为已导入。
+
+推送与包版本一致的稳定版本标签后，GitHub Actions 的 Windows Release 工作流会构建并上传 x64 NSIS 安装包。已有标签可通过工作流的手动入口重试。
 
 ## 插件组合
 

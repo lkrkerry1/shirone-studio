@@ -53,6 +53,13 @@ pnpm tauri dev
 `pnpm test` runs all workspace tests. `pnpm build` builds the frontend only; `pnpm tauri build`
 produces the desktop bundle.
 
+Use Ctrl+P to find content by title, slug, or tag, with an optional drafts-only filter.
+Open an existing contest write-up and use the document toolbar to append missing problems.
+
+Pushing a stable version tag that matches the package versions runs the Windows Release
+workflow, which builds and uploads the x64 NSIS installer. Use the workflow's manual
+trigger to retry an existing tag.
+
 On a restricted Windows environment where the default temp directory is not writable by
 esbuild, set `TEMP` and `TMP` to a project-local directory before building:
 
