@@ -5,7 +5,7 @@
   import { markdownLanguage } from '@codemirror/lang-markdown'
   import { Compartment, EditorState, type Extension } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
-  import { lintGutter, linter } from '@codemirror/lint'
+  import { forceLinting, lintGutter, linter } from '@codemirror/lint'
   import 'katex/dist/katex.min.css'
   import type { LintDiagnostic } from '@shirone-studio/contracts'
   import { codeLanguages } from './languages'
@@ -18,7 +18,10 @@
     onChange,
     onCursorChange,
     lintSource,
+    lintVersion = 0,
     extensions = [],
+    lineWrapping = true,
+    tabSize = 4,
     rich = false,
     resolveAsset,
     renderTable,
@@ -30,8 +33,11 @@
     onChange: (value: string) => void
     onCursorChange?: (position: number) => void
     lintSource?: (value: string) => LintDiagnostic[]
+    lintVersion?: number
     /** Theme and other extensions contributed by the appearance plugin. */
     extensions?: Extension[]
+    lineWrapping?: boolean
+    tabSize?: number
     /** Render Markdown in place instead of showing its source. */
     rich?: boolean
     /** Resolve image targets surfaced by the rich editor. */
@@ -49,6 +55,8 @@
   const richCompartment = new Compartment()
   const richExtension = () => (rich ? richMarkdown({ resolveAsset, renderTable }) : [])
   const lintCompartment = new Compartment()
+  const layoutCompartment = new Compartment()
+  const layoutExtension = () => [lineWrapping ? EditorView.lineWrapping : [], EditorState.tabSize.of(tabSize)]
   let lintActive = false
 
   export function jumpTo(position: number) {
@@ -107,7 +115,7 @@
       richCompartment.of(richExtension()),
       lintCompartment.of(lintExtension()),
       ...extensions,
-      EditorView.lineWrapping,
+      layoutCompartment.of(layoutExtension()),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) onChange(update.state.doc.toString())
         if (update.docChanged || update.selectionSet) {
@@ -166,14 +174,25 @@
   // Turning the linter off must also remove its gutter markers, which requires
   // reconfiguring the extension rather than just ignoring its results.
   $effect(() => {
+    void lintVersion
     const active = lintSource !== undefined
-    if (!view || active === lintActive) return
+    if (!view) return
+    if (active === lintActive) {
+      if (active) forceLinting(view)
+      return
+    }
     lintActive = active
     view.dispatch({ effects: lintCompartment.reconfigure(lintExtension()) })
+    if (active) forceLinting(view)
   })
 
   // Reconfigure instead of recreating the view, so toggling keeps undo history
   // and the cursor position.
+  $effect(() => {
+    const extension = layoutExtension()
+    view?.dispatch({ effects: layoutCompartment.reconfigure(extension) })
+  })
+
   $effect(() => {
     const enabled = rich
     const resolver = resolveAsset

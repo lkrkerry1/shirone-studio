@@ -4,6 +4,10 @@ import '@shirone-studio/runtime'
 import type { ContestProblem, ContentDraft, FieldDefinition } from '@shirone-studio/contracts'
 import type { ContentTemplate } from '@shirone-studio/runtime'
 
+export const NAME = 'template-posts-algorithm'
+const DEFAULT_CODE_LANGUAGE = 'cpp'
+const DEFAULT_ARTICLE_LANGUAGE = 'zh_CN'
+
 const commonFields: FieldDefinition[] = [
   { key: 'title', label: '标题', type: 'string', required: true },
   { key: 'slug', label: 'slug', type: 'string', required: true },
@@ -31,6 +35,7 @@ function asTags(input: Record<string, unknown>): string[] {
 }
 
 function baseDraft(
+  ctx: unknown,
   input: Record<string, unknown>,
   category: '题解' | '笔记' | '随笔',
   body: string,
@@ -48,13 +53,23 @@ function baseDraft(
       description: asString(input, 'description'),
       tags: asTags(input),
       category,
-      lang: 'zh_CN',
-      draft: true,
+      lang: settingText(ctx, 'language', DEFAULT_ARTICLE_LANGUAGE),
+      draft: (ctx as Context | undefined)?.settings?.read(NAME, 'draft') !== false,
       ...(series ? { series } : {}),
       ...(typeof seriesOrder === 'number' ? { seriesOrder } : {}),
       ...extras,
     },
   }
+}
+
+function settingText(ctx: unknown, key: string, fallback: string): string {
+  const value = (ctx as Context | undefined)?.settings?.read(NAME, key)
+  return typeof value === 'string' ? value.trim() || fallback : fallback
+}
+
+function algorithmCodeLanguage(ctx: unknown): string {
+  const language = settingText(ctx, 'codeLanguage', DEFAULT_CODE_LANGUAGE)
+  return /^[\w+#.-]+$/.test(language) ? language : DEFAULT_CODE_LANGUAGE
 }
 
 const singleProblem: ContentTemplate = {
@@ -64,11 +79,12 @@ const singleProblem: ContentTemplate = {
   description: '来源引用 + 题意 + 思路 + C++ 代码',
   fields: [...commonFields, ...seriesFields],
   platform: true,
-  build(_ctx, input) {
+  build(ctx, input) {
     const source = input.problemUrl
       ? `> 来源：[${asString(input, 'platformName')} ${asString(input, 'problemId')}](${asString(input, 'problemUrl')})`
       : '> 来源：'
     return baseDraft(
+      ctx,
       input,
       '题解',
       [
@@ -81,7 +97,7 @@ const singleProblem: ContentTemplate = {
         '',
         '## 代码',
         '',
-        '```cpp',
+        '```' + algorithmCodeLanguage(ctx),
         '',
         '```',
         '',
@@ -90,8 +106,8 @@ const singleProblem: ContentTemplate = {
   },
 }
 
-function contestSection(heading: string): string {
-  return [heading, '', '**题意：** ', '', '思路：', '', '```cpp', '', '```', ''].join('\n')
+function contestSection(heading: string, language: string): string {
+  return [heading, '', '**题意：** ', '', '思路：', '', '```' + language, '', '```', ''].join('\n')
 }
 
 function problemHeading(problem: ContestProblem, platform: string): string {
@@ -102,8 +118,9 @@ function problemHeading(problem: ContestProblem, platform: string): string {
   return `## [${label}](${problem.url})`
 }
 
-export function contestProblemSections(problems: ContestProblem[], platform: string): string {
-  return problems.map((problem) => contestSection(problemHeading(problem, platform))).join('\n')
+export function contestProblemSections(problems: ContestProblem[], platform: string, ctx?: unknown): string {
+  const language = algorithmCodeLanguage(ctx)
+  return problems.map((problem) => contestSection(problemHeading(problem, platform), language)).join('\n')
 }
 
 const contest: ContentTemplate = {
@@ -114,14 +131,16 @@ const contest: ContentTemplate = {
   fields: [...commonFields, ...seriesFields],
   platform: true,
   contest: true,
-  build(_ctx, input) {
+  build(ctx, input) {
     const problems = input.contestProblems as ContestProblem[] | undefined
     const platform = asString(input, 'contestPlatform')
+    const language = algorithmCodeLanguage(ctx)
     const sections = problems
-      ? contestProblemSections(problems, platform)
-      : [contestSection('## 题目 A'), contestSection('## 题目 B')].join('\n')
+      ? contestProblemSections(problems, platform, ctx)
+      : [contestSection('## 题目 A', language), contestSection('## 题目 B', language)].join('\n')
     const source = asString(input, 'problemUrl')
     return baseDraft(
+      ctx,
       input,
       '题解',
       [
@@ -140,8 +159,9 @@ const board: ContentTemplate = {
   contentType: 'posts',
   description: '使用说明 + 模板代码',
   fields: [...commonFields, ...seriesFields],
-  build(_ctx, input) {
+  build(ctx, input) {
     return baseDraft(
+      ctx,
       input,
       '笔记',
       [
@@ -149,7 +169,7 @@ const board: ContentTemplate = {
         '',
         '## 模板代码',
         '',
-        '```cpp',
+        '```' + algorithmCodeLanguage(ctx),
         '',
         '```',
         '',
@@ -166,15 +186,23 @@ const essay: ContentTemplate = {
   contentType: 'posts',
   description: '轻量随笔 / 工具折腾',
   fields: [...commonFields, ...seriesFields],
-  build(_ctx, input) {
-    return baseDraft(input, '随笔', ['（正文）', ''].join('\n'))
+  build(ctx, input) {
+    return baseDraft(ctx, input, '随笔', ['（正文）', ''].join('\n'))
   },
 }
 
-export const NAME = 'template-posts-algorithm'
-export const inject = ['templates']
+export const inject = ['templates', 'settings']
 
 export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.settings.register({
+    plugin: NAME,
+    title: '算法文章模板',
+    fields: [
+      { key: 'codeLanguage', label: '代码块语言', type: 'string', default: DEFAULT_CODE_LANGUAGE, description: '例如 cpp、python 或 rust，适用于新建模板和追加比赛题目。' },
+      { key: 'language', label: '文章语言', type: 'string', default: DEFAULT_ARTICLE_LANGUAGE },
+      { key: 'draft', label: '新建时设为草稿', type: 'boolean', default: true },
+    ],
+  }))
   for (const template of [singleProblem, contest, board, essay]) {
     ctx.effect(() => ctx.templates.register(template))
   }

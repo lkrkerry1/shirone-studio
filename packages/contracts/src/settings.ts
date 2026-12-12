@@ -7,6 +7,8 @@ export interface PluginSettingField {
   type: PluginSettingType
   default?: unknown
   options?: string[]
+  min?: number
+  max?: number
   description?: string
   placeholder?: string
 }

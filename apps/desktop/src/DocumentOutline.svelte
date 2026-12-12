@@ -50,6 +50,7 @@
     padding-inline-start: calc(8px + 12px * var(--outline-depth));
     background: transparent;
     color: var(--muted);
+    cursor: pointer;
     font-size: 13px;
     text-align: start;
     overflow-wrap: anywhere;

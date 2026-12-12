@@ -135,7 +135,8 @@ function categoryObjects(object: ts.ObjectLiteralExpression) {
 export function readPageSettings(source: string, name: string, withCategories: boolean) {
   const config = configObject(parse(source), name)
   const props = properties(config)
-  const values = Object.fromEntries(pageKeys.flatMap((key) => {
+  const keys = name === 'timelineConfig' ? [...pageKeys, 'order'] : pageKeys
+  const values = Object.fromEntries(keys.flatMap((key) => {
     const property = props.get(key)
     if (!property) return []
     const value = literal(property.initializer)

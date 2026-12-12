@@ -13,7 +13,7 @@ export class PreviewService extends Service {
     super(ctx, 'preview')
   }
 
-  render(body: string): string {
-    return renderMarkdown(body)
+  render(body: string, options?: Parameters<typeof renderMarkdown>[1]): string {
+    return renderMarkdown(body, options)
   }
 }

@@ -1,17 +1,19 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import type { PluginRecord } from '@shirone-studio/kernel'
   import type { PluginSettingField } from '@shirone-studio/contracts'
   import type { StudioApp } from './boot'
   import Select from './Select.svelte'
+  import { isAutosaveDelay, MIN_AUTOSAVE_DELAY, MAX_AUTOSAVE_DELAY } from './settings'
 
   let {
     context,
     plugins,
     projectRoot,
     autosave,
+    autosaveDelay,
     onprojectroot,
     onautosave,
+    onautosavedelay,
     onreload,
     onsaved,
     onclose,
@@ -23,8 +25,10 @@
     }
     projectRoot: string
     autosave: boolean
+    autosaveDelay: number
     onprojectroot: (value: string) => void
     onautosave: (value: boolean) => void
+    onautosavedelay: (value: number) => void
     onreload: () => void
     onsaved: () => void
     onclose: () => void
@@ -60,13 +64,21 @@
     )
   }
 
-  const contributions = $derived(context.settings.list())
+  let contributions = $state.raw<ReturnType<StudioApp['context']['settings']['list']>>([])
   let records = $state<PluginRecord[]>([])
-  let values = $state<Record<string, Record<string, unknown>>>(initials())
+  let values = $state<Record<string, Record<string, unknown>>>({})
   let pluginError = $state('')
+  let configurableOnly = $state(false)
+  const visibleRecords = $derived(configurableOnly ? records.filter((record) => settingsFor(record)) : records)
 
-  onMount(() => {
+  $effect(() => {
     records = plugins.list()
+    const refresh = () => {
+      contributions = context.settings.list()
+      values = initials()
+    }
+    refresh()
+    return context.settings.subscribe(refresh)
   })
 
   /** The settings contribution a plugin entry owns, matched by the short name. */
@@ -84,7 +96,6 @@
   }
 
   function write(plugin: string, field: PluginSettingField, value: unknown): void {
-    values[plugin] = { ...values[plugin], [field.key]: value }
     context.settings.write(plugin, field.key, value)
     onsaved()
   }
@@ -135,9 +146,15 @@
       <input
         type="number"
         value={numberValue(plugin, field.key)}
-        oninput={(event) => {
-          const raw = event.currentTarget.value
-          write(plugin, field, raw === '' ? field.default : Number(raw))
+        min={field.min}
+        max={field.max}
+        onchange={(event) => {
+          const input = event.currentTarget
+          if (!input.validity.valid) {
+            input.value = numberValue(plugin, field.key)
+            return
+          }
+          write(plugin, field, input.value === '' ? field.default : input.valueAsNumber)
         }}
       />
       {#if field.description}<span class="hint">{field.description}</span>{/if}
@@ -190,19 +207,32 @@
           onchange={(event) => onautosave(event.currentTarget.checked)}
         />
         <span class="label">自动保存</span>
-        <span class="hint">停止输入约 1.2 秒后写盘；关闭后仍可用 Ctrl+S 保存。</span>
+        <span class="hint">关闭后仍可用 Ctrl+S 保存。</span>
+      </label>
+      <label class="field">
+        <span class="label">自动保存延迟（毫秒）</span>
+        <input type="number" value={autosaveDelay} min={MIN_AUTOSAVE_DELAY} max={MAX_AUTOSAVE_DELAY}
+          disabled={!autosave} onchange={(event) => {
+            const input = event.currentTarget
+            if (isAutosaveDelay(input.valueAsNumber)) onautosavedelay(input.valueAsNumber)
+            else input.value = String(autosaveDelay)
+          }} />
       </label>
     </section>
 
     <section class="group">
       <h3>插件</h3>
+      <label class="field checkbox">
+        <input type="checkbox" bind:checked={configurableOnly} />
+        <span class="label">只显示可配置的插件</span>
+      </label>
       {#if pluginError}<p class="error">{pluginError}</p>{/if}
-      {#each records as record (record.id)}
+      {#each visibleRecords as record (record.id)}
         {@const contribution = settingsFor(record)}
         <details class="plugin">
           <summary class="plugin-head">
             <div class="plugin-meta">
-              <span class="plugin-name">{shortName(record.name)}</span>
+              <span class="plugin-name">{contribution?.title ?? shortName(record.name)}</span>
               <span class="hint">
                 {record.group} · {record.state}{record.error ? ` · ${record.error}` : ''}
               </span>

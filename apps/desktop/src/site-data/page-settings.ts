@@ -16,6 +16,15 @@ const fields: FieldDefinition[] = [
   { key: 'title', label: '页面标题', type: 'string', group: '基础', placeholder: '留空使用主题默认标题' },
   { key: 'description', label: '页面描述', type: 'text', group: '基础', placeholder: '留空使用主题默认描述' },
 ]
+const timelineOrder: FieldDefinition = {
+  key: 'order', label: '网页排序方向', type: 'select', group: '基础',
+  options: [{ value: 'desc', label: '最新在前' }, { value: 'asc', label: '最早在前' }],
+  description: '按事件日期排序。未设置时为最新在前。',
+}
+
+function fieldsFor(id: string) {
+  return id === 'timeline' ? [...fields, timelineOrder] : fields
+}
 
 function pageFor(id: string) {
   const page = pages.find((candidate) => candidate.id === id)
@@ -97,11 +106,12 @@ export const pageSettingsType: ContentTypeDefinition = {
     const meta = summary(context.layout, page)
     const { content, hash } = await context.host.readText(context.layout.root, meta.path)
     const override = await readSiteOverride(context, id)
-    const visible = fields.filter((field) => !Object.hasOwn(override, field.key))
+    const available = fieldsFor(id)
+    const visible = available.filter((field) => !Object.hasOwn(override, field.key))
     const withCategories = page.categories && !Object.hasOwn(override, 'categories')
     const parser = await import('./source')
     const data = parser.readPageSettings(content, id + 'Config', withCategories)
-    const hiddenFields = visible.length !== fields.length || page.categories && !withCategories
+    const hiddenFields = visible.length !== available.length || page.categories && !withCategories
     const settings: PageSettings = {
       fields: visible,
       values: data.values,
@@ -125,7 +135,7 @@ export const pageSettingsType: ContentTypeDefinition = {
     const withCategories = page.categories && !Object.hasOwn(override, 'categories')
     const before = parser.readPageSettings(disk.content, page.id + 'Config', withCategories)
     const after = parser.readPageSettings(doc.body, page.id + 'Config', withCategories)
-    for (const { key } of fields) {
+    for (const { key } of fieldsFor(page.id)) {
       if (Object.hasOwn(override, key) && before.values[key] !== after.values[key]) {
         throw new Error('该设置已由 ' + page.id + '.yaml 覆盖，请重新加载。')
       }
@@ -147,8 +157,12 @@ export const pageSettingsType: ContentTypeDefinition = {
       const values: Record<string, unknown> = {}
       for (const { key } of data.fields) {
         const value = edit.values[key]
-        if (key === 'enable' && typeof value === 'boolean') values[key] = value
-        if (key !== 'enable' && typeof value === 'string') {
+        if (key === 'order') {
+          if (value === 'asc' || value === 'desc') values[key] = value
+          if (value === '') values[key] = undefined
+        } else if (key === 'enable') {
+          if (typeof value === 'boolean') values[key] = value
+        } else if (typeof value === 'string') {
           const fallback = '$t:' + page.id + (key === 'description' ? 'Banner' : '')
           values[key] = value === data.values[key] ? value : value.trim() || fallback
         }

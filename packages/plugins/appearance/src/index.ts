@@ -80,8 +80,10 @@ export const studioTokens: Record<string, string> = {
   '--text': '#11304f',
   '--muted': '#425d7e',
   '--accent': '#006192',
+  '--on-accent': '#ffffff',
   '--danger': '#b42318',
   '--danger-bg': '#fef3f2',
+  '--on-danger': '#ffffff',
   '--overlay': 'rgb(15 23 42 / 0.35)',
 
   // Same role order as the blog: body font, CJK font, then system fallback.
@@ -126,8 +128,10 @@ export const studioDarkOverrides = `@media (prefers-color-scheme: dark) {
     --text: #d7e7ff;
     --muted: #91add2;
     --accent: #55b9ff;
+    --on-accent: #00233a;
     --danger: #ff8b84;
     --danger-bg: color-mix(in oklab, #ff7b72 14%, var(--surface-2));
+    --on-danger: #3f0503;
     --overlay: rgb(2 6 23 / 0.55);
 
     /* github-dark, the blog's dark code theme */
@@ -425,6 +429,8 @@ export function apply(ctx: Context): void {
     plugin: 'appearance',
     title: '外观',
     fields: [
+      { key: 'editorLineWrapping', label: '编辑器自动换行', type: 'boolean', default: true },
+      { key: 'editorTabSize', label: 'Tab 显示宽度（空格数）', type: 'select', options: ['2', '4', '8'], default: '4' },
       {
         key: 'editorFontSize',
         label: '编辑器字号',

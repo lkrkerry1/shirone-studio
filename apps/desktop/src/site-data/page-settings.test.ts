@@ -3,6 +3,21 @@ import type { ContentContext, PageSettings } from '@shirone-studio/contracts'
 import { splitFrontmatter } from '../../../../packages/plugins/frontmatter/src/codec'
 import { pageSettingsType as type } from './page-settings'
 
+it('saves Timeline order with no other source changes and respects YAML overrides', async () => {
+  const { context, files } = fixture()
+  const path = 'shirones/config/timelineConfig.ts'
+  const source = 'export const timelineConfig = { enable: true, order: "desc", categories: [] };'
+  files.set(path, source)
+  const doc = await type.read(context, 'timeline')
+  expect((doc.data as PageSettings).values.order).toBe('desc')
+  const next = await type.pageSettings!.edit(context, doc, { values: { order: 'asc' } })
+  await type.save(context, next)
+  expect(files.get(path)).toBe(source.replace('"desc"', '"asc"'))
+  files.set('shirones/config/timeline.yaml', 'order: desc\n')
+  const overlaid = await type.read(context, 'timeline')
+  expect((overlaid.data as PageSettings).fields.map(({ key }) => key)).not.toContain('order')
+})
+
 const games = 'shirones/config/gamesConfig.ts'
 const gamesData = 'shirones/config/data/games.ts'
 const gamesOverride = 'shirones/config/games.yaml'

@@ -55,6 +55,8 @@ export interface StudioApp {
   plugins: PluginManager
 }
 
+export const previewFontSize = { min: 10, max: 32, default: 14 } as const
+
 export async function createApp(): Promise<StudioApp> {
   const context = new Context() as Context & {
     contentTypes: ContentTypeRegistry
@@ -79,6 +81,16 @@ export async function createApp(): Promise<StudioApp> {
     throw new Error(
       `插件加载失败：${failed.map((plugin) => `${plugin.name} (${plugin.error})`).join('; ')}`,
     )
+  }
+  if (plugins.list().some((plugin) => plugin.name === '@shirone-studio/plugin-preview' && plugin.state === 'active')) {
+    context.effect(() => context.settings.register({
+      plugin: 'preview',
+      title: 'Markdown 预览',
+      fields: [
+        { key: 'fontSize', label: '预览字号（像素）', type: 'number', ...previewFontSize },
+        { key: 'highlightCode', label: '预览代码语法高亮', type: 'boolean', default: true },
+      ],
+    }))
   }
   return { context, plugins }
 }

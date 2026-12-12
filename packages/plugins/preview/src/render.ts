@@ -112,10 +112,11 @@ const processor = unified()
   } as never)
   .use(rehypeRaw)
   .use(rehypeKatex)
-  .use(rehypeHighlight, { detect: false, ignoreMissing: true })
-  .use(rehypeStringify)
 
-export function renderMarkdown(body: string): string {
+const highlighted = processor().use(rehypeHighlight, { detect: false, ignoreMissing: true }).use(rehypeStringify)
+const plain = processor().use(rehypeStringify)
+
+export function renderMarkdown(body: string, options: { highlightCode?: boolean } = {}): string {
   // Shirone accepts `:::note`, `::: note` and `::: note 标题`; remark-directive
   // only parses the compact/bracketed forms, so normalize titles to brackets.
   const normalized = body.replace(
@@ -123,5 +124,5 @@ export function renderMarkdown(body: string): string {
     (_match, prefix: string, name: string, title: string) =>
       `${prefix}${name}[${title.trim()}]`,
   )
-  return String(processor.processSync(normalized))
+  return String((options.highlightCode === false ? plain : highlighted).processSync(normalized))
 }

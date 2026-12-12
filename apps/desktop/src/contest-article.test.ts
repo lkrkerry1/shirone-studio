@@ -27,6 +27,9 @@ it('skips equivalent problem links and keeps the existing body byte-for-byte', (
   expect(updated.slice(body.length)).toContain('## [E. New]')
   expect(updated.slice(body.length)).not.toContain('D2')
   expect(appendContestProblems(updated, problems, 'codeforces')).toBe(updated)
+  const settings = { read: () => 'rust' }
+  const configured = appendContestProblems(body, problems, 'codeforces', { settings })
+  expect(configured.slice(body.length)).toContain('```rust\r\n')
   expect(inspectContestArticle(body).url).toBe('https://codeforces.com/contest/2289')
 })
 

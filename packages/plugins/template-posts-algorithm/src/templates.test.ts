@@ -2,6 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { board, contest, essay, singleProblem } from './index'
 
 describe('algorithm post templates', () => {
+  it('applies the saved language and draft defaults to every template', () => {
+    const values: Record<string, unknown> = { codeLanguage: 'python', language: 'en', draft: false }
+    const context = { settings: { read: (_plugin: string, key: string) => values[key] } }
+    for (const template of [singleProblem, contest, board, essay]) {
+      const draft = template.build(context, {})
+      expect(draft.frontmatter).toMatchObject({ lang: 'en', draft: false })
+      if (template !== essay) expect(draft.body).toContain('```python\n')
+    }
+    values.codeLanguage = 'bad\n```'
+    expect(contest.build(context, {}).body).toContain('```cpp\n')
+  })
+
   it('only asks for a problem source on the solution templates', () => {
     expect(singleProblem.platform).toBe(true)
     expect(contest.platform).toBe(true)

@@ -1,5 +1,5 @@
 /*
- * Layout only. Colours, fonts and the editor theme live in
+ * Colours, fonts and the editor theme live in
  * `packages/plugins/appearance`, which injects the tokens below at startup.
  */
 :root {
@@ -31,4 +31,32 @@ input,
 select,
 textarea {
   font-family: inherit;
+}
+
+:where(button.studio-button) {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+button.studio-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+button.studio-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, white);
+}
+
+button.studio-button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger, white);
 }

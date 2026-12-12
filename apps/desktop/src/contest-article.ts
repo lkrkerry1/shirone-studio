@@ -84,7 +84,7 @@ export function inspectContestArticle(body: string, slug = '') {
   return { url: source || contestFromSlug(slug) || headingContest, problemKeys, unclosedFence: Boolean(fence) }
 }
 
-export function appendContestProblems(body: string, problems: ContestProblem[], platform: string) {
+export function appendContestProblems(body: string, problems: ContestProblem[], platform: string, context?: unknown) {
   const { problemKeys, unclosedFence } = inspectContestArticle(body)
   if (unclosedFence) throw new Error('请先关闭文末尚未结束的代码块。')
   const missing = problems.filter((problem) => {
@@ -97,5 +97,5 @@ export function appendContestProblems(body: string, problems: ContestProblem[], 
   const ending = /\r\n/.test(body) ? '\r\n' : '\n'
   const spacer = body === '' || body.endsWith(ending.repeat(2)) ? ''
     : body.endsWith(ending) ? ending : ending.repeat(2)
-  return body + spacer + contestProblemSections(missing, platform).replace(/\n/g, ending)
+  return body + spacer + contestProblemSections(missing, platform, context).replace(/\n/g, ending)
 }

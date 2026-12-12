@@ -17,7 +17,7 @@
   import { applyAppearance } from '@shirone-studio/plugin-appearance'
   import { convertFileSrc } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
-  import { createApp, detectLayout, type StudioApp } from './boot'
+  import { createApp, detectLayout, previewFontSize as previewSize, type StudioApp } from './boot'
   import { resolveAssetPath } from './assets'
   import { reconcileSavedBuffer } from './document-save'
   import { matchesContent } from './content-search'
@@ -25,11 +25,13 @@
   import { activeOutlineHeading, outlineBodyOffset, readDocumentOutline } from './document-outline'
   import {
     loadAutosave,
+    loadAutosaveDelay,
     loadInfoPanel,
     loadLuoguCookie,
     loadProjectRoot,
     loadRichEditing,
     saveAutosave,
+    saveAutosaveDelay,
     saveInfoPanel,
     saveProjectRoot,
     saveRichEditing,
@@ -138,22 +140,45 @@
     platforms.some((adapter) => adapter.supportsContest) &&
     templates.some((template) => template.contest))
   let settingsVersion = $state(0)
+  let autosaveDelay = $state(loadAutosaveDelay())
+  const editorLineWrapping = $derived.by(() => {
+    void settingsVersion
+    return context?.settings.read('appearance', 'editorLineWrapping') !== false
+  })
+  const editorTabSize = $derived.by(() => {
+    void settingsVersion
+    const value = context?.settings.read('appearance', 'editorTabSize')
+    return value === '2' || value === '8' ? Number(value) : 4
+  })
   const lintEnabled = $derived.by(() => {
     // Recompute when the settings dialog writes a value.
     void settingsVersion
     return context ? context.settings.read('lint', 'enabled') !== false : false
   })
-  const lintDiagnostics = $derived(
-    lintEnabled && context && current
+  const lintDiagnostics = $derived.by(() => {
+    void settingsVersion
+    return lintEnabled && context && current
       ? context.lint.check(body, current.type, { category: lintCategory })
-      : [],
-  )
+      : []
+  })
   const fixableLint = $derived(lintDiagnostics.filter((item) => item.fix !== undefined))
+
+  const previewFontSize = $derived.by(() => {
+    void settingsVersion
+    const value = context?.settings.read('preview', 'fontSize')
+    return typeof value === 'number' && Number.isInteger(value) && value >= previewSize.min && value <= previewSize.max
+      ? value
+      : previewSize.default
+  })
+  const previewHighlightCode = $derived.by(() => {
+    void settingsVersion
+    return context?.settings.read('preview', 'highlightCode') !== false
+  })
 
   const previewHtml = $derived.by(() => {
     if (!context || !current || !currentType?.supports.preview) return ''
     try {
-      return context.preview.render(body)
+      return context.preview.render(body, { highlightCode: previewHighlightCode })
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
       return `<p>预览失败：${message}</p>`
@@ -215,7 +240,11 @@
         app.context.settings.write('platforms', 'luoguCookie', legacyCookie)
       }
       applySettings()
-      layout = await detectLayout(app.context, projectRoot)
+      layout = null
+      summaries = {}
+      const root = projectRoot.trim()
+      if (!root) return
+      layout = await detectLayout(app.context, root)
       types = app.context.contentTypes.list()
       templates = app.context.templates.list()
       platforms = app.context.platforms.list()
@@ -563,7 +592,7 @@
     void rawFrontmatter
     void frontmatterDirty
     if (!autosave || !dirty || saving || conflict || !current) return
-    const timer = setTimeout(() => void save({ silent: true }), 1200)
+    const timer = setTimeout(() => void save({ silent: true }), autosaveDelay)
     return () => clearTimeout(timer)
   })
 
@@ -616,7 +645,7 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' &&
       !showNew && !appendPath && !showGit && !showSettings && !deleteTarget) {
       event.preventDefault()
-      if (context && !loading) void showSearch()
+      if (layout && !loading) void showSearch()
       return
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -627,7 +656,7 @@
 
   function appendProblems(problems: ContestProblem[], platform: string) {
     if (!appendPath || current?.path !== appendPath) throw new Error('当前文章已切换。')
-    const next = appendContestProblems(body, problems, platform)
+    const next = appendContestProblems(body, problems, platform, context)
     if (next !== body) updateFromEditor(richEditing ? next : composeSource(rawFrontmatter, next))
     appendPath = ''
   }
@@ -742,7 +771,7 @@
       <button class="secondary" onclick={reloadRoot}>重新加载</button>
     </div>
     <div class="actions">
-      <button class="secondary" disabled={!context} onclick={() => (showNew = true)}>新建</button>
+      <button class="secondary" disabled={!layout || loading} onclick={() => (showNew = true)}>新建</button>
       <button
         class="secondary"
         disabled={!layout || !context}
@@ -775,7 +804,7 @@
           </div>
         </div>
       {:else}
-        <button class="secondary sidebar-find" disabled={loading || !context} onclick={showSearch}
+        <button class="secondary sidebar-find" disabled={loading || !layout} onclick={showSearch}
           title="Ctrl+P" aria-keyshortcuts="Control+P">查找内容</button>
       {/if}
       {#if loading}
@@ -834,6 +863,9 @@
           <button class="compact primary" onclick={() => void save({ force: true })}>覆盖保存</button>
         </div>
       {/if}
+      {#if !layout && !loading && !error}
+        <p class="loading">请在「设置 → 通用」填写博客项目根目录，再点击「重新加载」。</p>
+      {/if}
       {#if current}
         <div class="docbar">
           <div class="docmeta">
@@ -888,6 +920,9 @@
           <div class="editor-column">
             <div class="editor">
               <CodeEditor
+                lineWrapping={editorLineWrapping}
+                tabSize={editorTabSize}
+                lintVersion={settingsVersion}
                 bind:this={editor}
                 value={richEditing ? body : sourceText}
                 docId={current.path}
@@ -952,7 +987,7 @@
                   onjump={(position) => editor?.jumpTo(bodyOffset + position)}
                 />
               {:else}
-                <PreviewPane html={previewHtml} resolveAsset={resolvePreviewAsset} />
+                <PreviewPane html={previewHtml} resolveAsset={resolvePreviewAsset} fontSize={previewFontSize} />
               {/if}
             </aside>
           {/if}
@@ -985,12 +1020,17 @@
       {plugins}
       {projectRoot}
       {autosave}
+      {autosaveDelay}
       onprojectroot={(value) => (projectRoot = value)}
       onautosave={(value) => {
         autosave = value
         saveAutosave(value)
       }}
       onreload={reloadRoot}
+      onautosavedelay={(value) => {
+        autosaveDelay = value
+        saveAutosaveDelay(value)
+      }}
       onsaved={() => {
         settingsVersion += 1
         applySettings()
@@ -1125,7 +1165,7 @@
   button.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: white;
+    color: var(--on-accent, white);
   }
 
   .body {
@@ -1369,7 +1409,7 @@
   .conflict button.primary {
     border-color: var(--accent);
     background: var(--accent);
-    color: white;
+    color: var(--on-accent, white);
   }
 
   .loading {
@@ -1513,7 +1553,7 @@
   .dialog button.danger {
     border-color: var(--danger);
     background: var(--danger);
-    color: white;
+    color: var(--on-danger, white);
   }
 
   .dialog button:disabled {

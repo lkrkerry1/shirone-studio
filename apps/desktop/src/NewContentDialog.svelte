@@ -564,7 +564,7 @@
   button.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: white;
+    color: var(--on-accent, white);
   }
 
   button:disabled {

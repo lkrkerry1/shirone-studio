@@ -116,4 +116,13 @@ describe('lint engine', () => {
     const body = ['```cpp', 'int x = 1; // 中文$x$中文', '```'].join('\n')
     expect(checkBody(body).filter((item) => item.ruleId === 'math-space')).toEqual([])
   })
+
+  it('lets general Markdown checks and the solution statement reminder run independently', () => {
+    const body = '# 标题\n\n## A\n\n中文English'
+    const general = checkBody(body, 'posts', { category: '题解', statementRule: false })
+    expect(general.map(({ ruleId }) => ruleId)).toContain('cjk-latin-space')
+    expect(general.map(({ ruleId }) => ruleId)).not.toContain('post-statement')
+    const statement = checkBody(body, 'posts', { category: '题解', generalRules: false })
+    expect(statement.map(({ ruleId }) => ruleId)).toEqual(['post-statement'])
+  })
 })

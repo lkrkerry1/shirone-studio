@@ -265,10 +265,11 @@ function checkDirectiveBalance(context: RuleContext): LintDiagnostic[] {
   ]
 }
 
-/** Options that depend on frontmatter, which the body alone does not carry. */
 export interface LintOptions {
   /** Frontmatter `category`; the 题意 opener is only expected on 题解 posts. */
   category?: string
+  generalRules?: boolean
+  statementRule?: boolean
 }
 
 export function checkBody(
@@ -283,7 +284,7 @@ export function checkBody(
     ranges,
     lineStarts: starts(body),
   }
-  const diagnostics = [
+  const diagnostics = options.generalRules === false ? [] : [
     // Standalone pages such as the about page own their heading structure.
     ...(contentType === 'about' ? [] : checkHeadings(context)),
     ...checkCodeFences(context),
@@ -293,7 +294,7 @@ export function checkBody(
     ...checkBodyParagraph(context),
     ...checkDirectiveBalance(context),
   ]
-  if (contentType === 'posts' && options.category === '题解') {
+  if (options.statementRule !== false && contentType === 'posts' && options.category === '题解') {
     const hasSection = /^ {0,3}##\s/m.test(context.masked)
     const hasStatement = /\*\*题意：\*\*/.test(context.body)
     if (hasSection && !hasStatement) {

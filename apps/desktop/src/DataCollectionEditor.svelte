@@ -51,7 +51,7 @@
 <section class="collection" aria-label="条目">
   <header>
     <span>{collection.entries.length} 个条目</span>
-    <button type="button" class="secondary" onclick={() => begin('add')}>新增条目</button>
+    <button type="button" class="studio-button" onclick={() => begin('add')}>新增条目</button>
   </header>
   {#if collection.notice}
     <p class="notice">{collection.notice}</p>
@@ -62,11 +62,11 @@
   <ul>
     {#each collection.entries as entry, position}
       <li>
-        <button class="entry" type="button" onclick={() => begin('update', position)}>
+        <button class="studio-button entry" type="button" onclick={() => begin('update', position)}>
           <strong>{String(entry.title ?? entry.name ?? '未命名')}</strong>
           {#if entry.date}<span>{String(entry.date)}</span>{/if}
         </button>
-        <button class="secondary" type="button" onclick={() => begin('remove', position)}
+        <button class="studio-button" type="button" onclick={() => begin('remove', position)}
           aria-label={'删除 ' + String(entry.title ?? entry.name ?? '未命名')}>删除</button>
       </li>
     {/each}
@@ -84,8 +84,10 @@
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <footer>
-      <button type="button" class="secondary" disabled={busy} onclick={() => dialog?.close()}>取消</button>
-      <button type="submit" class="primary" disabled={busy}>{mode === 'remove' ? '删除' : '应用'}</button>
+      <button type="button" class="studio-button" disabled={busy} onclick={() => dialog?.close()}>取消</button>
+      <button type="submit" class="studio-button" class:primary={mode !== 'remove'} class:danger={mode === 'remove'} disabled={busy}>
+        {mode === 'remove' ? '删除' : '应用'}
+      </button>
     </footer>
   </form>
 </dialog>

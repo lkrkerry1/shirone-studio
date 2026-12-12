@@ -59,7 +59,7 @@
       <section aria-label="页面分类">
         <header>
           <h2>分类</h2>
-          <button type="button" class="secondary" onclick={() => {
+          <button type="button" class="studio-button" onclick={() => {
             categories = [...(categories ?? []), { key: '', label: '' }]
             changed = true
           }}>新增分类</button>
@@ -72,7 +72,7 @@
             {#if settings.categoryDescription}
               <label>描述<input bind:value={category.description} /></label>
             {/if}
-            <button type="button" class="secondary" aria-label={'删除分类 ' + category.label} onclick={() => {
+            <button type="button" class="studio-button" aria-label={'删除分类 ' + category.label} onclick={() => {
               categories = categories?.filter((_, position) => position !== index)
               changed = true
             }}>删除</button>
@@ -84,8 +84,8 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if changed}<p class="notice">先应用表单，再保存配置文件。</p>{/if}
   <footer>
-    <button type="button" class="secondary" disabled={!changed || busy} onclick={reset}>重置表单</button>
-    <button type="submit" class="primary" disabled={!changed || busy}>应用设置</button>
+    <button type="button" class="studio-button" disabled={!changed || busy} onclick={reset}>重置表单</button>
+    <button type="submit" class="studio-button primary" disabled={!changed || busy}>应用设置</button>
   </footer>
 </form>
 

@@ -2,11 +2,14 @@ const PROJECT_ROOT_KEY = 'shirone-studio.projectRoot'
 const INFO_PANEL_KEY = 'shirone-studio.infoPanel'
 const RICH_EDITING_KEY = 'shirone-studio.richEditing'
 const AUTOSAVE_KEY = 'shirone-studio.autosave'
+const AUTOSAVE_DELAY_KEY = 'shirone-studio.autosaveDelayMs'
+const DEFAULT_AUTOSAVE_DELAY = 1200
+export const MIN_AUTOSAVE_DELAY = 250
+export const MAX_AUTOSAVE_DELAY = 10000
 const LUOGU_COOKIE_KEY = 'shirone-studio.luoguCookie'
-const DEFAULT_PROJECT_ROOT = 'C:/Users/lkrkerry/Documents/DSH/Codes/Blog'
 
 export function loadProjectRoot(): string {
-  return localStorage.getItem(PROJECT_ROOT_KEY) ?? DEFAULT_PROJECT_ROOT
+  return localStorage.getItem(PROJECT_ROOT_KEY) ?? ''
 }
 
 export function saveProjectRoot(root: string): void {
@@ -44,6 +47,19 @@ export function loadAutosave(): boolean {
 
 export function saveAutosave(enabled: boolean): void {
   localStorage.setItem(AUTOSAVE_KEY, String(enabled))
+}
+
+export function isAutosaveDelay(value: number): boolean {
+  return Number.isInteger(value) && value >= MIN_AUTOSAVE_DELAY && value <= MAX_AUTOSAVE_DELAY
+}
+
+export function loadAutosaveDelay(): number {
+  const value = Number(localStorage.getItem(AUTOSAVE_DELAY_KEY))
+  return isAutosaveDelay(value) ? value : DEFAULT_AUTOSAVE_DELAY
+}
+
+export function saveAutosaveDelay(value: number): void {
+  if (isAutosaveDelay(value)) localStorage.setItem(AUTOSAVE_DELAY_KEY, String(value))
 }
 
 /**

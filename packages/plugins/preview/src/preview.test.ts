@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './render'
 
 describe('preview renderer', () => {
+  it('can display code without highlighting while keeping its language and rendering math', () => {
+    const body = ['```ts', 'const x = 1', '```', '', '$x+1$'].join('\n')
+    expect(renderMarkdown(body)).toContain('hljs-keyword')
+    const plain = renderMarkdown(body, { highlightCode: false })
+    expect(plain).toContain('<code class="language-ts">const x = 1')
+    expect(plain).not.toContain('hljs')
+    expect(plain).toContain('katex')
+    expect(renderMarkdown(body)).toContain('hljs-keyword')
+  })
+
   it('keeps images and raw media elements for asset resolution', () => {
     const html = renderMarkdown(
       ['![cover](./cover.png)', '', '<video src="./clip.mp4" controls></video>'].join('\n'),

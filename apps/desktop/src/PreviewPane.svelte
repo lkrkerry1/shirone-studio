@@ -3,9 +3,10 @@
   import { onMount } from 'svelte'
   import mermaid from 'mermaid'
 
-  let { html, resolveAsset }: {
+  let { html, resolveAsset, fontSize = 14 }: {
     html: string
     resolveAsset?: (src: string) => string
+    fontSize?: number
   } = $props()
   let container: HTMLDivElement
   let lastRendered = ''
@@ -58,7 +59,7 @@
   })
 </script>
 
-<div class="preview" bind:this={container}>
+<div class="preview" bind:this={container} style:font-size={fontSize + 'px'}>
   {@html html}
 </div>
 
@@ -68,7 +69,6 @@
     overflow: auto;
     padding: 18px 22px 80px;
     line-height: 1.8;
-    font-size: 14px;
   }
 
   :global(.preview img),
