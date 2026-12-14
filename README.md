@@ -55,6 +55,9 @@ produces the desktop bundle.
 
 Use Ctrl+P to find content by title, slug, or tag, with an optional drafts-only filter.
 Open an existing contest write-up and use the document toolbar to append missing problems.
+Use **发布检查** in an article toolbar to review the draft flag, scheduled date, lint count,
+missing local images and related Git changes. Clearing the draft flag saves the article and
+keeps its scheduled date. Use the Git panel to commit or push.
 
 Pushing a stable version tag that matches the package versions runs the Windows Release
 workflow, which builds and uploads the x64 NSIS installer. Use the workflow's manual

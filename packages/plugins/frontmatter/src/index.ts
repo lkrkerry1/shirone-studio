@@ -13,6 +13,7 @@ export default definePlugin({ name, inject, apply })
 export { FrontmatterService } from './service'
 export {
   FrontmatterError,
+  clearDraftFlag,
   composeFrontmatter,
   serializeFrontmatter,
   splitFrontmatter,

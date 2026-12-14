@@ -5,6 +5,18 @@ interface EditorBuffer {
   frontmatterDirty: boolean
 }
 
+export function confirmSavedHash(writtenHash?: string, readBackHash?: string): void {
+  if (writtenHash && readBackHash && writtenHash !== readBackHash) throw new Error('CONFLICT')
+}
+
+export function canApplyDocumentRead(
+  readVersion: number,
+  currentVersion: number,
+  writeInProgress: boolean,
+): boolean {
+  return readVersion === currentVersion && !writeInProgress
+}
+
 /** Rebase only the edits made while a snapshot was being saved. */
 export function reconcileSavedBuffer(
   snapshot: EditorBuffer,

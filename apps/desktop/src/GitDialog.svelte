@@ -3,9 +3,10 @@
   import type { GitFileEntry, GitStatus } from '@shirone-studio/contracts'
   import type { StudioApp } from './boot'
 
-  let { context, root, onclose }: {
+  let { context, root, initialDiffPath, onclose }: {
     context: StudioApp['context']
     root: string
+    initialDiffPath?: string
     onclose: () => void
   } = $props()
 
@@ -130,7 +131,10 @@
   }
 
   onMount(() => {
-    void refresh()
+    void refresh().then(() => {
+      const entry = status?.entries.find(({ path }) => path === initialDiffPath)
+      if (entry && !diffPath) void showDiff(entry)
+    })
   })
 </script>
 

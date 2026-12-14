@@ -11,4 +11,4 @@ export async function apply(ctx: Context): Promise<void> {
 
 export default definePlugin({ name, inject, apply })
 export { PreviewService } from './service'
-export { renderMarkdown } from './render'
+export { markdownImageUrls, renderMarkdown } from './render'

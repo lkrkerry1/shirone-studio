@@ -25,6 +25,7 @@ pub struct GitStatus {
     pub behind: u32,
     pub entries: Vec<GitFileEntry>,
     pub truncated: bool,
+    pub root_prefix: String,
 }
 
 impl GitStatus {
@@ -36,6 +37,7 @@ impl GitStatus {
             behind: 0,
             entries: Vec::new(),
             truncated: false,
+            root_prefix: String::new(),
         }
     }
 }
@@ -78,7 +80,7 @@ fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
         })
 }
 
-fn normalize_paths(paths: &[String]) -> Result<Vec<&str>, String> {
+fn normalize_paths(paths: &[String]) -> Result<Vec<String>, String> {
     if paths.is_empty() {
         return Err("没有选中任何文件".into());
     }
@@ -88,7 +90,7 @@ fn normalize_paths(paths: &[String]) -> Result<Vec<&str>, String> {
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
         ensure_relative(path)?;
-        out.push(path.as_str());
+        out.push(format!(":(top,literal){path}"));
     }
     Ok(out)
 }
@@ -177,7 +179,7 @@ fn is_not_a_repository(stderr: &str) -> bool {
 
 pub fn status(root: &str) -> Result<GitStatus, String> {
     let root = canonical_root(root)?;
-    let output = run_git(&root, &["status", "--porcelain=v1", "-z", "-b"])?;
+    let output = run_git(&root, &["status", "--porcelain=v1", "-z", "-b", "--untracked-files=all"])?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if is_not_a_repository(&stderr) {
@@ -185,14 +187,21 @@ pub fn status(root: &str) -> Result<GitStatus, String> {
         }
         return Err(format!("git status 失败：{}", stderr.trim()));
     }
-    Ok(parse_porcelain(&String::from_utf8_lossy(&output.stdout)))
+    let mut status = parse_porcelain(&String::from_utf8_lossy(&output.stdout));
+    let prefix = run_git(&root, &["rev-parse", "--show-prefix"])?;
+    if prefix.status.success() {
+        status.root_prefix = String::from_utf8_lossy(&prefix.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+    }
+    Ok(status)
 }
 
 pub fn stage(root: &str, paths: &[String]) -> Result<GitStatus, String> {
     let root = canonical_root(root)?;
     let relative = normalize_paths(paths)?;
     let mut args = vec!["add", "--"];
-    args.extend(relative);
+    args.extend(relative.iter().map(String::as_str));
     let output = run_git(&root, &args)?;
     if !output.status.success() {
         return Err(format!(
@@ -207,12 +216,12 @@ pub fn unstage(root: &str, paths: &[String]) -> Result<GitStatus, String> {
     let root = canonical_root(root)?;
     let relative = normalize_paths(paths)?;
     let mut args = vec!["restore", "--staged", "--"];
-    args.extend(relative.clone());
+    args.extend(relative.iter().map(String::as_str));
     let output = run_git(&root, &args)?;
     if !output.status.success() {
         // A repository without commits has no HEAD to restore from.
         let mut fallback = vec!["rm", "--cached", "-r", "--"];
-        fallback.extend(relative);
+        fallback.extend(relative.iter().map(String::as_str));
         let retry = run_git(&root, &fallback)?;
         if !retry.status.success() {
             return Err(format!(
@@ -237,7 +246,7 @@ pub fn commit(root: &str, message: &str, paths: &[String]) -> Result<GitCommitRe
     let relative = normalize_paths(paths)?;
 
     let mut add_args = vec!["add", "--"];
-    add_args.extend(relative.clone());
+    add_args.extend(relative.iter().map(String::as_str));
     let added = run_git(&root, &add_args)?;
     if !added.status.success() {
         return Err(format!(
@@ -247,7 +256,7 @@ pub fn commit(root: &str, message: &str, paths: &[String]) -> Result<GitCommitRe
     }
 
     let mut commit_args = vec!["commit", "-m", message, "--"];
-    commit_args.extend(relative);
+    commit_args.extend(relative.iter().map(String::as_str));
     let committed = run_git(&root, &commit_args)?;
     let stdout = String::from_utf8_lossy(&committed.stdout);
     let stderr = String::from_utf8_lossy(&committed.stderr);
@@ -299,11 +308,12 @@ pub fn push(root: &str) -> Result<GitPushResult, String> {
 pub fn diff(root: &str, path: &str, staged: bool) -> Result<String, String> {
     let root = canonical_root(root)?;
     ensure_relative(path)?;
+    let pathspec = format!(":(top,literal){path}");
     let mut args = vec!["diff"];
     if staged {
         args.push("--cached");
     }
-    args.extend(["--", path]);
+    args.extend(["--", pathspec.as_str()]);
     let output = run_git(&root, &args)?;
     if !output.status.success() {
         return Err(format!(

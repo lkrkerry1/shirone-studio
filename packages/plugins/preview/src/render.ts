@@ -98,11 +98,13 @@ function directiveHandler(state: any, node: any) {
   }
 }
 
-const processor = unified()
+const markdown = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
   .use(remarkDirective)
+
+const processor = markdown()
   .use(remarkRehype as never, {
     allowDangerousHtml: true,
     handlers: {
@@ -111,18 +113,38 @@ const processor = unified()
     },
   } as never)
   .use(rehypeRaw)
-  .use(rehypeKatex)
 
-const highlighted = processor().use(rehypeHighlight, { detect: false, ignoreMissing: true }).use(rehypeStringify)
-const plain = processor().use(rehypeStringify)
+const formatted = processor().use(rehypeKatex)
+const plain = formatted().use(rehypeStringify)
+const highlighted = formatted().use(rehypeHighlight, { detect: false, ignoreMissing: true }).use(rehypeStringify)
 
-export function renderMarkdown(body: string, options: { highlightCode?: boolean } = {}): string {
+function normalizeMarkdown(body: string): string {
   // Shirone accepts `:::note`, `::: note` and `::: note 标题`; remark-directive
   // only parses the compact/bracketed forms, so normalize titles to brackets.
-  const normalized = body.replace(
+  return body.replace(
     /^(\s*:::)[ \t]*([a-z][\w-]*)[ \t]+([^\[\n#][^\n]*)$/gm,
     (_match, prefix: string, name: string, title: string) =>
       `${prefix}${name}[${title.trim()}]`,
   )
-  return String((options.highlightCode === false ? plain : highlighted).processSync(normalized))
+}
+
+export function renderMarkdown(body: string, options: { highlightCode?: boolean } = {}): string {
+  return String((options.highlightCode === false ? plain : highlighted).processSync(normalizeMarkdown(body)))
+}
+
+export function markdownImageUrls(body: string): string[] {
+  const urls = new Set<string>()
+  type Node = {
+    tagName?: string
+    properties?: { src?: unknown }
+    children?: Node[]
+  }
+  function visit(node: Node) {
+    if (node.tagName === 'img' && typeof node.properties?.src === 'string') {
+      urls.add(node.properties.src)
+    }
+    node.children?.forEach(visit)
+  }
+  visit(processor.runSync(markdown.parse(normalizeMarkdown(body)) as never) as Node)
+  return [...urls]
 }

@@ -17,6 +17,8 @@ export interface GitStatus {
   entries: GitFileEntry[]
   /** True when the backend stopped listing entries at its cap. */
   truncated: boolean
+  /** Project directory relative to the Git worktree, including a trailing slash. */
+  rootPrefix?: string
 }
 
 export interface GitCommitResult {

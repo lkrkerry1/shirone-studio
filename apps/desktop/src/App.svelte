@@ -15,11 +15,13 @@
   import type { ContentTemplate } from '@shirone-studio/runtime'
   import type { Extension } from '@codemirror/state'
   import { applyAppearance } from '@shirone-studio/plugin-appearance'
+  import { clearDraftFlag } from '@shirone-studio/plugin-frontmatter'
   import { convertFileSrc } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
   import { createApp, detectLayout, previewFontSize as previewSize, type StudioApp } from './boot'
   import { resolveAssetPath } from './assets'
-  import { reconcileSavedBuffer } from './document-save'
+  import { canApplyDocumentRead, confirmSavedHash, reconcileSavedBuffer } from './document-save'
+  import { relativeToRoot } from './publication-check'
   import { matchesContent } from './content-search'
   import { appendContestProblems, inspectContestArticle } from './contest-article'
   import { activeOutlineHeading, outlineBodyOffset, readDocumentOutline } from './document-outline'
@@ -45,6 +47,7 @@
   import NewContentDialog from './NewContentDialog.svelte'
   import PreviewPane from './PreviewPane.svelte'
   import GitDialog from './GitDialog.svelte'
+  import PublicationDialog from './PublicationDialog.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
 
   let projectRoot = $state(loadProjectRoot())
@@ -64,6 +67,8 @@
   let showNew = $state(false)
   let appendPath = $state('')
   let showGit = $state(false)
+  let gitDiffPath = $state<string>()
+  let publicationPath = $state('')
   let showSettings = $state(false)
   let current = $state<ContentDocument | null>(null)
   let body = $state('')
@@ -312,7 +317,7 @@
           mtime = (await activeContext.host.stat(activeLayout.root, doc.path)).mtimeMs
         } catch {}
       }
-      if (version !== openVersion || saving || deleting || context !== activeContext) return false
+      if (!canApplyDocumentRead(version, openVersion, saving || deleting) || context !== activeContext) return false
       if (body !== previous.body || rawFrontmatter !== previous.raw ||
         current?.frontmatter !== previous.frontmatter) {
         error = '读取期间当前文档有新改动，请再次切换。'
@@ -404,22 +409,30 @@
     }
   }
 
-  async function save(options: { silent?: boolean; force?: boolean } = {}) {
+  async function save(options: { silent?: boolean; force?: boolean; publish?: boolean } = {}) {
     if (!context || !current || saving || deleting) return
     const type = types.find((candidate) => candidate.id === current?.type)
     if (!type) return
     const document = current
     const snapshot = { body, raw: rawFrontmatter, frontmatter: current.frontmatter, frontmatterDirty }
+    openVersion++
     saving = true
     try {
       let frontmatter = snapshot.frontmatter ?? {}
       let serializeFrontmatter = snapshot.frontmatterDirty
+      let publicationRaw: string | undefined
+      if (options.publish) {
+        if (document.type !== 'posts' || frontmatter.draft !== true || conflict) return false
+        frontmatter = { ...frontmatter, draft: false }
+        if (!snapshot.frontmatterDirty) publicationRaw = clearDraftFlag(snapshot.raw)
+        serializeFrontmatter = !publicationRaw
+      }
       const bodyChanged = snapshot.body !== originalBody
       // A raw edit in source mode is authoritative: never rewrite frontmatter.
-      const rawChanged = snapshot.raw !== originalRaw
+      const rawChanged = !options.publish && snapshot.raw !== originalRaw
       if (
-        !rawChanged &&
-        current.type === 'posts' &&
+        !rawChanged && !options.publish &&
+        document.type === 'posts' &&
         bodyChanged &&
         updatedAuto &&
         frontmatter.draft !== true
@@ -438,12 +451,12 @@
         body: snapshot.body,
         frontmatter,
         frontmatterDirty: rawChanged ? false : serializeFrontmatter,
-        rawFrontmatter: rawChanged ? snapshot.raw : document.rawFrontmatter,
+        rawFrontmatter: publicationRaw ?? (rawChanged ? snapshot.raw : document.rawFrontmatter),
         force: options.force ?? false,
       })
       // Read the file back: it is the only source of truth for the raw block.
       const fresh = await type.read(context, document.id)
-      if (result.hash && fresh.hash && result.hash !== fresh.hash) throw new Error('CONFLICT')
+      confirmSavedHash(result.hash, fresh.hash)
       originalBody = fresh.body ?? ''
       originalRaw = fresh.rawFrontmatter ?? ''
       const next = reconcileSavedBuffer(
@@ -469,6 +482,7 @@
       } catch {
         savedMtime = 0
       }
+      return true
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
       if (message.includes('CONFLICT')) {
@@ -539,23 +553,24 @@
   }
 
   async function checkExternalChange(): Promise<void> {
-    if (!context || !current || !currentType || !layout || dirty || saving || closing) return
+    if (!context || !current || !currentType || !layout || saving || closing || deleting) return
+    const document = current
+    const activeContext = context
+    const activeLayout = layout
     try {
-      const stat = await context.host.stat(layout.root, current.path)
-      if (!stat.exists || !savedMtime || stat.mtimeMs === savedMtime) return
-      if (await open(currentType, current.meta)) saveState = '已重新载入外部改动'
+      const stat = await activeContext.host.stat(activeLayout.root, document.path)
+      const changed = document.hash && stat.exists
+        ? (await activeContext.host.readText(activeLayout.root, document.path)).hash !== document.hash
+        : !stat.exists || (savedMtime !== 0 && stat.mtimeMs !== savedMtime)
+      if (!changed || current !== document || context !== activeContext || saving || closing || deleting) return
+      if (dirty || !stat.exists) {
+        conflict = true
+        return
+      }
+      if (await open(currentType, document.meta)) saveState = '已重新载入外部改动'
     } catch {
       // Detection is best effort; a failed stat must not disturb the editor.
     }
-  }
-
-  /** Root-relative form of an absolute path, or '' when it is outside the root. */
-  function relativeToRoot(root: string, target: string): string {
-    const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '')
-    const normalizedTarget = target.replace(/\\/g, '/')
-    return normalizedTarget.startsWith(`${normalizedRoot}/`)
-      ? normalizedTarget.slice(normalizedRoot.length + 1)
-      : ''
   }
 
   async function insertImageFile(file: File): Promise<string | null> {
@@ -643,7 +658,7 @@
       return
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' &&
-      !showNew && !appendPath && !showGit && !showSettings && !deleteTarget) {
+      !showNew && !appendPath && !showGit && !publicationPath && !showSettings && !deleteTarget) {
       event.preventDefault()
       if (layout && !loading) void showSearch()
       return
@@ -874,6 +889,11 @@
           </div>
           <div class="docstatus">
             {dirty ? '未保存' : saveState || '已同步'}
+            {#if current.type === 'posts'}
+              <button class="secondary compact" onclick={() => (publicationPath = current?.path ?? '')}>
+                发布检查
+              </button>
+            {/if}
             {#if canAppendContest}
               <button class="secondary compact" onclick={() => (appendPath = current?.path ?? '')}>
                 追加比赛题目
@@ -1040,7 +1060,18 @@
   {/if}
 
   {#if showGit && context && layout}
-    <GitDialog {context} root={layout.root} onclose={() => (showGit = false)} />
+    <GitDialog {context} root={layout.root} initialDiffPath={gitDiffPath}
+      onclose={() => { showGit = false; gitDiffPath = undefined }} />
+  {/if}
+  {#if current && publicationPath === current.path && context && layout}
+    <PublicationDialog
+      host={context.host} {layout} path={current.path} title={current.title}
+      {body} frontmatter={current.frontmatter} {dirty} {saving} {conflict}
+      lintCount={lintDiagnostics.length}
+      onpublish={async () => (await save({ publish: true })) === true}
+      ongit={(path) => { publicationPath = ''; gitDiffPath = path; showGit = true }}
+      onclose={() => (publicationPath = '')}
+    />
   {/if}
 
   {#if (showNew || appendPath) && context}

@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest'
 import type { CollectionEdit, ContentContext, DataCollection } from '@shirone-studio/contracts'
 import { timelineType } from './timeline'
+import { pageSettingsType } from './page-settings'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 const file = [
   'import type { TimelineItem } from "@/types/timelineConfig";',
@@ -73,6 +78,48 @@ it('adds, clears, and removes entries in a theme source project without rebuildi
   expect((removed.data as DataCollection).entries[0]?.title).toBe('Second')
   expect(removed.body).toContain('export function getTimelineList() { return timelineData; }')
   expect(removed.body).toContain('// First event')
+})
+
+it.each(['npm', 'source'] as const)('writes only the edited entry and page setting in a disposable %s Git worktree', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'shirone-publication-'))
+  const { context, files, dataPath, configPath } = fixture(mode)
+  const config = files.get(configPath)!.replace('categories:', '/* keep */ order: "desc", categories:')
+  files.set(configPath, config)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+  try {
+    for (const [path, content] of files) {
+      await mkdir(dirname(join(root, path)), { recursive: true })
+      await writeFile(join(root, path), content)
+    }
+    git('init', '-q')
+    git('config', 'core.autocrlf', 'false')
+    git('add', '--', dataPath, configPath)
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture')
+    const read = async (_root: string, path: string) => {
+      const content = await readFile(join(root, path), 'utf8')
+      return { content, hash: content, mtimeMs: 0, eol: content.includes('\r\n') ? 'crlf' as const : 'lf' as const }
+    }
+    context.host.readText = read
+    context.host.writeText = async (hostRoot, path, content, expected) => {
+      if ((await read(hostRoot, path)).hash !== expected) throw new Error('CONFLICT')
+      await writeFile(join(root, path), content)
+      return { hash: content, mtimeMs: 0 }
+    }
+    const timeline = await timelineType.read(context, 'timeline')
+    const entries = (timeline.data as DataCollection).entries
+    await timelineType.save(context, await timelineType.collection!.edit(timeline, {
+      kind: 'update', index: 0, values: { ...entries[0], title: 'Updated' },
+    }))
+    const settings = await pageSettingsType.read(context, 'timeline')
+    await pageSettingsType.save(context, await pageSettingsType.pageSettings!.edit(
+      context, settings, { values: { order: 'asc' } },
+    ))
+    expect((await read('', dataPath)).content).toBe(file.replace('"Existing"', '"Updated"'))
+    expect((await read('', configPath)).content).toBe(config.replace('"desc"', '"asc"'))
+    expect(git('diff', '--name-only').trim().split(/\r?\n/).sort()).toEqual([dataPath, configPath].sort())
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it('rejects bad dates, unknown categories and unsupported computed data', async () => {

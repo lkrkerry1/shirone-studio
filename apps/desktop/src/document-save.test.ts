@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reconcileSavedBuffer } from './document-save'
+import { canApplyDocumentRead, confirmSavedHash, reconcileSavedBuffer } from './document-save'
 
 describe('save reconciliation', () => {
   const snapshot = { body: 'first', raw: 'old', frontmatter: { updated: 'old' }, frontmatterDirty: false }
@@ -23,5 +23,26 @@ describe('save reconciliation', () => {
       .toMatchObject({ frontmatter, frontmatterDirty: true, dirty: true })
     expect(reconcileSavedBuffer(snapshot, { ...snapshot, frontmatter, raw: 'manually edited' }, saved))
       .toMatchObject({ raw: 'manually edited', frontmatter, dirty: true })
+  })
+
+  it('rejects a pending article switch during and after an intervening save', async () => {
+    const readVersion = 1
+    let version = readVersion
+    let saving = false
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+      .then(() => canApplyDocumentRead(readVersion, version, saving))
+    saving = true
+    version++
+    expect(canApplyDocumentRead(version, version, saving)).toBe(false)
+    saving = false
+    finish()
+    await expect(pending).resolves.toBe(false)
+    expect(canApplyDocumentRead(version, version, saving)).toBe(true)
+  })
+
+  it('rejects a disk write that lands between autosave and its readback', () => {
+    expect(() => confirmSavedHash('autosaved', 'external edit')).toThrow('CONFLICT')
+    expect(() => confirmSavedHash('autosaved', 'autosaved')).not.toThrow()
   })
 })

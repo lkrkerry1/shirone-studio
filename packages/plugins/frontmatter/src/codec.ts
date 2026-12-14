@@ -1,4 +1,4 @@
-import { parse } from 'yaml'
+import { isScalar, parse, parseDocument } from 'yaml'
 
 export interface SplitFrontmatter {
   raw: string
@@ -17,6 +17,18 @@ export class FrontmatterError extends Error {
 
 const FRONTMATTER_OPEN = /^---\s*$/
 const FRONTMATTER_CLOSE = /^(---|\.\.\.)\s*$/
+
+/** Change a draft scalar without rewriting comments or sibling YAML fields. */
+export function clearDraftFlag(raw: string): string | undefined {
+  const start = raw.indexOf('\n') + 1
+  const end = raw.lastIndexOf('\n')
+  if (start <= 0 || end < start) return
+  const doc = parseDocument(raw.slice(start, end))
+  const draft = doc.get('draft', true)
+  if (doc.errors.length || !isScalar(draft) || draft.value !== true || !draft.range) return
+  const [from, to] = draft.range
+  return raw.slice(0, start + from) + 'false' + raw.slice(start + to)
+}
 
 export function splitFrontmatter(source: string): SplitFrontmatter {
   const bom = source.startsWith('\uFEFF')
