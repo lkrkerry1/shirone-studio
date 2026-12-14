@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language'
-import { RangeSetBuilder, StateField, type EditorState, type Extension } from '@codemirror/state'
+import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import katex from 'katex'
 
@@ -14,6 +14,8 @@ const strong = Decoration.mark({ class: 'lp-strong' })
 const emphasis = Decoration.mark({ class: 'lp-em' })
 const strikethrough = Decoration.mark({ class: 'lp-strike' })
 const inlineCode = Decoration.mark({ class: 'lp-code' })
+const codeLine = Decoration.line({ class: 'lp-code-line' })
+const quoteLine = Decoration.line({ class: 'lp-quote' })
 const linkText = Decoration.mark({ class: 'lp-link' })
 const hidden = Decoration.replace({})
 
@@ -149,16 +151,19 @@ function selectionTouches(state: EditorState, from: number, to: number): boolean
 }
 
 function buildDecorations(state: EditorState, options: RichMarkdownOptions): DecorationSet {
-  const decorations: Array<{
-    from: number
-    to: number
-    value: Decoration | ReturnType<typeof Decoration.line>
-  }> = []
+  const decorations: Range<Decoration>[] = []
   const codeRanges: Hidden[] = []
   const tableRanges: Hidden[] = []
   const add = (from: number, to: number, value: Decoration): void => {
     if (to < from) return
-    decorations.push({ from, to, value })
+    decorations.push(value.range(from, to))
+  }
+  const addLines = (from: number, to: number, value: Decoration): void => {
+    const last = state.doc.lineAt(to).number
+    for (let number = state.doc.lineAt(from).number; number <= last; number += 1) {
+      const start = state.doc.line(number).from
+      add(start, start, value)
+    }
   }
 
   syntaxTree(state).iterate({
@@ -194,21 +199,23 @@ function buildDecorations(state: EditorState, options: RichMarkdownOptions): Dec
         }
 
         if (name === 'Blockquote') {
-          const last = state.doc.lineAt(Math.min(node.to, state.doc.length))
-          for (let number = state.doc.lineAt(node.from).number; number <= last.number; number += 1) {
-            const line = state.doc.line(number)
-            add(line.from, line.from, Decoration.line({ class: 'lp-quote' }))
-          }
+          addLines(node.from, node.to, quoteLine)
           return
         }
 
         if (name === 'InlineCode' || name === 'FencedCode' || name === 'CodeBlock') {
           codeRanges.push({ from: node.from, to: node.to })
-          if (name === 'InlineCode' && !selectionTouches(state, node.from, node.to)) {
+          if (name === 'InlineCode') {
+            // Revealing backticks must not change the font under the cursor.
             add(node.from, node.to, inlineCode)
+            if (selectionTouches(state, node.from, node.to)) return
             for (const child of children(node.node)) {
               if (child.name === 'CodeMark') add(child.from, child.to, hidden)
             }
+          } else {
+            // Include indentation, empty lines and fences. Nested syntax
+            // highlighting still supplies the token colours.
+            addLines(node.from, node.to, codeLine)
           }
           return
         }
@@ -284,10 +291,8 @@ function buildDecorations(state: EditorState, options: RichMarkdownOptions): Dec
     add(from, to, Decoration.replace({ widget: new MathWidget(span.latex, span.display) }))
   }
 
-  decorations.sort((a, b) => a.from - b.from || a.to - b.to)
-  const builder = new RangeSetBuilder<Decoration>()
-  for (const item of decorations) builder.add(item.from, item.to, item.value)
-  return builder.finish()
+  // CodeMirror orders co-located line, mark and replacement decorations by side.
+  return Decoration.set(decorations, true)
 }
 
 function children(node: { firstChild: SyntaxChild | null }): SyntaxChild[] {
@@ -332,5 +337,5 @@ export function richMarkdown(options: RichMarkdownOptions = {}): Extension {
     },
     provide: (current) => EditorView.decorations.from(current),
   })
-  return [field]
+  return [EditorView.editorAttributes.of({ class: 'cm-rich' }), field]
 }

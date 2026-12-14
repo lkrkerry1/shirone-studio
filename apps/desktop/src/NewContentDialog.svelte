@@ -10,15 +10,17 @@
   import type { StudioApp } from './boot'
   import { normalizeOptions, resolveFieldOptions, type ResolvedOption } from './field-options'
   import { contestProblemKey, inspectContestArticle } from './contest-article'
+  import Icon from './Icon.svelte'
   import Select from './Select.svelte'
 
-  let { context, types, templates, platforms, detectPlatform, onclose, oncreated, appendTo, onappend }: {
+  let { context, types, templates, platforms, detectPlatform, initialType, onclose, oncreated, appendTo, onappend }: {
     context: StudioApp['context']
     types: ContentTypeDefinition[]
     templates: ContentTemplate[]
     platforms: PlatformAdapter[]
     /** Platform id that recognises this id or URL, if any. */
     detectPlatform: (input: string) => string | null
+    initialType?: string
     onclose: () => void
     oncreated: (type: ContentTypeDefinition, id: string) => void
     appendTo?: { body: string; contestUrl: string }
@@ -61,6 +63,7 @@
     ),
   ])
 
+  let dialog: HTMLDialogElement
   let entryId = $state('')
   let values = $state<Record<string, unknown>>({})
   let error = $state('')
@@ -89,6 +92,7 @@
   let resolved = $state<Record<string, ResolvedOption[]>>({})
 
   onMount(() => {
+    dialog.showModal()
     if (!appendTo?.contestUrl) return
     platformInput = appendTo.contestUrl
     const detected = detectedPlatform(platformInput)
@@ -110,7 +114,9 @@
   }
 
   $effect(() => {
-    if (!entryId && entries.length > 0) entryId = entries[0]!.id
+    if (!entryId && entries.length > 0) {
+      entryId = entries.find((entry) => entry.typeId === initialType)?.id ?? entries[0]!.id
+    }
   })
 
   // Switching the template resets the form to that template's defaults, so the
@@ -286,27 +292,34 @@
   }
 </script>
 
-<div class="overlay" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={appendTo ? '追加比赛题目' : '新建内容'}>
-    <header>
-      <h2>{appendTo ? '追加比赛题目' : '新建内容'}</h2>
-      <button class="close" onclick={onclose} aria-label="关闭">×</button>
-    </header>
+<dialog
+  class="studio-dialog"
+  bind:this={dialog}
+  closedby="any"
+  {onclose}
+  oncancel={(event) => { if (busy) event.preventDefault() }}
+  aria-labelledby="new-content-heading"
+>
+  <header class="dialog-header">
+    <h2 id="new-content-heading">{appendTo ? '追加比赛题目' : '新建内容'}</h2>
+    <button class="icon-button" disabled={busy} onclick={() => dialog.close()} aria-label="关闭" title="关闭"><Icon name="close" /></button>
+  </header>
 
+  <div class="dialog-content">
     {#if !appendTo}
-    <label class="field">
-      <span>模板 / 内容类型</span>
-      <Select
-        value={entryId}
-        ariaLabel="模板 / 内容类型"
-        options={entries.map((entry) => ({ value: entry.id, label: entry.label }))}
-        onchange={choose}
-      />
-    </label>
+      <label class="field">
+        <span>模板 / 内容类型</span>
+        <Select
+          value={entryId}
+          ariaLabel="模板 / 内容类型"
+          options={entries.map((entry) => ({ value: entry.id, label: entry.label }))}
+          onchange={choose}
+        />
+      </label>
 
-    {#if selected?.description}
-      <p class="hint">{selected.description}</p>
-    {/if}
+      {#if selected?.description}
+        <p class="studio-hint">{selected.description}</p>
+      {/if}
     {/if}
 
     {#if (appendTo || selected?.platform) && availablePlatforms.length > 0}
@@ -322,6 +335,7 @@
           }}
         />
         <input
+          class="studio-input"
           value={platformInput}
           oninput={(event) => {
             platformInput = event.currentTarget.value
@@ -337,25 +351,25 @@
           aria-label={contestMode ? '比赛 ID 或整赛链接' : '题号或链接'}
           spellcheck="false"
         />
-        <button class="secondary" disabled={platformBusy} onclick={fetchPlatform}>
+        <button class="studio-button outlined" disabled={platformBusy} onclick={fetchPlatform}>
           {platformBusy ? '获取中…' : '获取'}
         </button>
       </div>
       {#if platformId === 'luogu'}
-        <p class="hint">洛谷 Cookie 可在「设置 → 平台抓取」里配置，用于访问需要登录的内容。</p>
+        <p class="studio-hint">洛谷 Cookie 可在「设置 → 平台抓取」里配置，用于访问需要登录的内容。</p>
       {/if}
-      {#if platformMessage}<p class="hint">{platformMessage}</p>{/if}
+      {#if platformMessage}<p class="studio-hint">{platformMessage}</p>{/if}
     {/if}
 
     {#if contestMode && contestProblems}
       <fieldset class="contest-problems">
         <legend>加入文章的题目（{chosenProblems.length}/{selectableProblems.length}）</legend>
         <div class="contest-actions">
-          <button disabled={selectableProblems.length === 0}
+          <button class="studio-button compact" disabled={selectableProblems.length === 0}
             onclick={() => (selectedProblems = selectableProblems.map((problem) => problem.index))}>
             全选
           </button>
-          <button onclick={() => (selectedProblems = [])}>清空</button>
+          <button class="studio-button compact" onclick={() => (selectedProblems = [])}>清空</button>
         </div>
         <div class="problem-list">
           {#each contestProblems as problem (problem.index)}
@@ -377,6 +391,7 @@
         </span>
         {#if field.type === 'text'}
           <textarea
+            class="studio-input"
             rows="3"
             placeholder={field.placeholder}
             value={String(values[field.key] ?? '')}
@@ -394,6 +409,7 @@
           />
         {:else if field.type === 'number'}
           <input
+            class="studio-input"
             type="number"
             value={String(values[field.key] ?? '')}
             oninput={(event) =>
@@ -401,6 +417,7 @@
           />
         {:else}
           <input
+            class="studio-input"
             type="text"
             placeholder={field.placeholder}
             value={String(values[field.key] ?? '')}
@@ -410,115 +427,68 @@
       </label>
     {/each}
 
-    {#if error}<p class="error">{error}</p>{/if}
-
-    <footer>
-      <button class="secondary" onclick={onclose}>取消</button>
-      <button class="primary" disabled={busy || platformBusy || (!!appendTo && !chosenProblems.length)}
-        onclick={create}>{appendTo ? '追加题目' : busy ? '创建中…' : '创建'}</button>
-    </footer>
+    {#if error}<p class="studio-error" role="alert">{error}</p>{/if}
   </div>
-</div>
+
+  <footer class="dialog-footer">
+    <button class="studio-button" disabled={busy} onclick={() => dialog.close()}>取消</button>
+    <button class="studio-button primary" disabled={busy || platformBusy || (!!appendTo && !chosenProblems.length)}
+      onclick={create}>{appendTo ? '追加题目' : busy ? '创建中…' : '创建'}</button>
+  </footer>
+</dialog>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
+  dialog {
+    --select-font-size: 12px;
+  }
+
+  .dialog-content {
     display: grid;
-    place-items: center;
-    padding: 24px;
-    background: var(--overlay);
-    z-index: 20;
-  }
-
-  .dialog {
-    width: min(520px, 100%);
-    max-height: 90vh;
-    overflow: auto;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface-2);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 0.25);
-    /* Match the 13px control size used by this dialog's inputs. */
-    --select-font-size: 13px;
-  }
-
-  header,
-  footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  header {
-    margin-bottom: 12px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  .close {
-    border: 0;
-    background: transparent;
-    font-size: 20px;
-    cursor: pointer;
-    color: var(--muted);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 13px;
   }
 
   .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-bottom: 10px;
-    font-size: 12px;
+    display: grid;
+    gap: 5px;
+    min-width: 0;
   }
 
-  input,
   textarea {
-    padding: 7px 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
+    resize: vertical;
   }
 
-  .hint {
-    margin: 0 0 10px;
-    color: var(--muted);
-    font-size: 12px;
+  .studio-hint {
+    margin: -8px 0 0;
+    overflow-wrap: anywhere;
   }
 
   .platform-row {
     display: grid;
-    grid-template-columns: 140px minmax(0, 1fr) auto;
+    grid-template-columns: 132px minmax(0, 1fr) auto;
     gap: 6px;
-    margin-bottom: 8px;
   }
 
   .contest-problems {
     min-width: 0;
-    margin: 0 0 10px;
-    padding: 6px 9px 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    font-size: 12px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    padding: 0;
   }
 
   .contest-actions {
     display: flex;
-    gap: 6px;
-    margin-bottom: 6px;
+    margin: 4px 0;
+    gap: 4px;
   }
 
   .problem-list {
     display: grid;
-    gap: 4px;
+    gap: 5px;
     max-height: 170px;
     overflow: auto;
   }
@@ -532,42 +502,16 @@
   }
 
   .problem-list input {
-    accent-color: var(--accent);
+    margin: 0;
   }
 
   .required {
     color: var(--accent);
   }
 
-  .error {
-    color: var(--danger);
-    font-size: 12px;
+  .studio-error {
+    margin: 0;
     white-space: pre-wrap;
-  }
-
-  footer {
-    justify-content: flex-end;
-    margin-top: 14px;
-  }
-
-  button {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 7px 12px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent, white);
-  }
-
-  button:disabled {
-    opacity: 0.5;
+    overflow-wrap: anywhere;
   }
 </style>

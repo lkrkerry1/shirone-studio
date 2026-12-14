@@ -19,6 +19,13 @@ describe('appearance plugin', () => {
     expect(merged.cssText).toContain("font-family: 'JetBrains Mono'")
   })
 
+  it('lets native controls follow the light and dark studio palettes', () => {
+    const { cssText } = mergeAppearance([studioAppearance])
+    expect(cssText).toContain('color-scheme: light dark;')
+    expect(cssText).toContain('--accent: #006192;')
+    expect(cssText).toContain('--accent: #55b9ff;')
+  })
+
   it('merges tokens, css and editor extensions into one stylesheet', () => {
     const merged = mergeAppearance([studioAppearance])
     expect(merged.cssText).toContain('--editor-gutter-bg: var(--editor-bg);')

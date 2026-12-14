@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FieldDefinition } from '@shirone-studio/contracts'
   import { normalizeOptions, resolveFieldOptions, type ResolvedOption } from './field-options'
+  import Icon from './Icon.svelte'
   import Select from './Select.svelte'
 
   let { fields, value, onChange, context }: {
@@ -99,7 +100,7 @@
       </section>
     {:else}
       <details class="field-group">
-        <summary>{group}</summary>
+        <summary>{group}<span><Icon name="chevronRight" /></span></summary>
         {#each groupFields as field}
           {@render fieldControl(field)}
         {/each}
@@ -109,13 +110,14 @@
 </div>
 
 {#snippet fieldControl(field: FieldDefinition)}
-  <label class="field" for={`fm-${field.key}`}>
+  <label class="field" class:checkbox={field.type === 'boolean'} for={`fm-${field.key}`}>
     <span class="label">
       {field.label}
       {#if field.required}<span class="required">*</span>{/if}
     </span>
     {#if field.type === 'text'}
       <textarea
+        class="studio-input"
         id={`fm-${field.key}`}
         rows="3"
         placeholder={field.placeholder}
@@ -132,6 +134,7 @@
     {:else if field.type === 'select'}
       <Select
         id={`fm-${field.key}`}
+        ariaLabel={field.label}
         value={stringValue(field.key)}
         options={[
           { value: '', label: '—' },
@@ -141,6 +144,7 @@
       />
     {:else if field.type === 'number'}
       <input
+        class="studio-input"
         id={`fm-${field.key}`}
         type="number"
         step={field.step}
@@ -150,6 +154,7 @@
       />
     {:else if field.type === 'date'}
       <input
+        class="studio-input"
         id={`fm-${field.key}`}
         type="date"
         value={stringValue(field.key)}
@@ -157,6 +162,7 @@
       />
     {:else if field.type === 'datetime'}
       <input
+        class="studio-input"
         id={`fm-${field.key}`}
         type="datetime-local"
         value={datetimeValue(field.key)}
@@ -164,6 +170,7 @@
       />
     {:else if field.type === 'tags'}
       <input
+        class="studio-input"
         id={`fm-${field.key}`}
         type="text"
         placeholder="用逗号分隔"
@@ -179,6 +186,7 @@
       />
     {:else if field.type === 'object-list' || field.type === 'list'}
       <textarea
+        class="studio-input"
         id={`fm-${field.key}`}
         rows="4"
         placeholder={field.placeholder ?? 'JSON'}
@@ -193,6 +201,7 @@
       ></textarea>
     {:else}
       <input
+        class="studio-input"
         id={`fm-${field.key}`}
         type="text"
         placeholder={field.placeholder}
@@ -205,62 +214,73 @@
 
 <style>
   .panel {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
+    min-height: 0;
+    padding-inline: var(--field-inset, 16px);
     overflow: auto;
-    /* Match the 12px control size used by this panel's inputs. */
-    --select-font-size: 12px;
   }
 
   .field-group {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 10px;
-    background: var(--surface-2);
+    padding-block: 15px;
   }
 
-  .field-group h3,
-  .field-group summary {
-    margin: 0 0 8px;
-    font-size: 12px;
-    color: var(--muted);
-    letter-spacing: 0.04em;
+  .field-group + .field-group {
+    border-top: 1px solid var(--line);
+  }
+
+  h3, summary {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    list-style: none;
     cursor: pointer;
   }
 
-  .field {
+  summary span {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-bottom: 9px;
+    color: var(--muted);
+  }
+
+  details[open] summary span {
+    transform: rotate(90deg);
+  }
+
+  summary:hover {
+    color: var(--accent);
+  }
+
+  .field {
+    display: grid;
+    grid-template-columns: var(--field-columns, minmax(0, 1fr));
+    align-items: baseline;
+    gap: 5px 12px;
+    margin-top: 11px;
   }
 
   .label {
     font-size: 12px;
-    font-weight: 600;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
 
   .required {
     color: var(--accent);
   }
 
-  input,
-  textarea {
-    width: 100%;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
+  .checkbox {
+    grid-template-columns: var(--field-columns, minmax(0, 1fr) auto);
+    align-items: center;
+    cursor: pointer;
   }
 
   input[type='checkbox'] {
-    width: auto;
-    align-self: flex-start;
+    justify-self: start;
+    margin: 0;
   }
 
   textarea {

@@ -1,17 +1,16 @@
-/*
- * Colours, fonts and the editor theme live in
- * `packages/plugins/appearance`, which injects the tokens below at startup.
- */
+/* Colour roles and typefaces are supplied by the appearance plugin. */
 :root {
   color-scheme: light dark;
+  --line: color-mix(in srgb, var(--border) 50%, transparent);
+  --hover: color-mix(in srgb, var(--muted) 9%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 12%, transparent);
+  --float-shadow: 0 4px 18px rgb(0 0 0 / 12%);
+  accent-color: var(--accent);
 }
 
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
-html,
-body {
+html, body {
   margin: 0;
   min-height: 100%;
 }
@@ -22,41 +21,182 @@ body {
   background: var(--surface);
 }
 
-/*
- * Native controls do not inherit the document font; without this the date and
- * number inputs fall back to the system face and break the typography.
- */
-button,
-input,
-select,
-textarea {
+button, input, select, textarea {
   font-family: inherit;
+  color: inherit;
 }
 
-:where(button.studio-button) {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 12px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-button.studio-button:disabled {
+button { cursor: pointer; }
+button:disabled, input:disabled, textarea:disabled {
+  opacity: 0.46;
   cursor: default;
-  opacity: 0.45;
 }
 
-button.studio-button.primary {
+:where(button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+:where(.studio-button, .icon-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+:where(.studio-button, .icon-button):enabled:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  flex: none;
+}
+
+.studio-button.compact {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+
+.studio-button.outlined {
+  border-color: var(--line);
+}
+
+.studio-button.primary, .studio-button.danger {
+  color: var(--on-accent);
   background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent, white);
+  padding-inline: 15px;
 }
 
-button.studio-button.danger {
+.studio-button.danger {
+  color: var(--on-danger);
   background: var(--danger);
-  border-color: var(--danger);
-  color: var(--on-danger, white);
 }
+
+.studio-button:is(.primary, .danger):enabled:hover {
+  color: var(--on-accent);
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+}
+
+.studio-button.danger:enabled:hover {
+  color: var(--on-danger);
+  background: color-mix(in srgb, var(--danger) 90%, var(--text));
+}
+
+.studio-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.studio-input:enabled:hover { border-color: var(--border); }
+.studio-input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.studio-hint, .studio-error {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.studio-error { color: var(--danger); }
+
+.studio-dialog {
+  width: min(var(--dialog-width, 520px), calc(100vw - 48px));
+  max-height: 88vh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: 0 12px 45px rgb(0 0 0 / 18%);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.studio-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-dialog::backdrop { background: var(--overlay); }
+
+.dialog-header, .dialog-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 22px;
+}
+
+.dialog-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.dialog-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.dialog-header > .icon-button:last-child { margin-right: -7px; }
+
+.dialog-content {
+  min-height: 0;
+  padding: 16px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+
+.studio-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  min-width: 116px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  box-shadow: var(--float-shadow);
+  color: var(--text);
+}
+
+.studio-menu .studio-button {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 6px 9px;
+}
+
+.studio-menu .destructive { color: var(--danger); }
+.studio-menu .destructive:enabled:hover { background: var(--danger-bg); color: var(--danger); }

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import type { GitFileEntry, GitStatus } from '@shirone-studio/contracts'
   import type { StudioApp } from './boot'
+  import Icon from './Icon.svelte'
 
   let { context, root, initialDiffPath, onclose }: {
     context: StudioApp['context']
@@ -10,6 +11,7 @@
     onclose: () => void
   } = $props()
 
+  let dialog: HTMLDialogElement
   let status = $state<GitStatus | null>(null)
   let loading = $state(false)
   let busy = $state(false)
@@ -131,6 +133,7 @@
   }
 
   onMount(() => {
+    dialog.showModal()
     void refresh().then(() => {
       const entry = status?.entries.find(({ path }) => path === initialDiffPath)
       if (entry && !diffPath) void showDiff(entry)
@@ -138,313 +141,259 @@
   })
 </script>
 
-<div
-  class="overlay"
-  role="presentation"
-  onclick={(event) => event.target === event.currentTarget && onclose()}
+<dialog
+  class="studio-dialog"
+  bind:this={dialog}
+  closedby="any"
+  {onclose}
+  oncancel={(event) => { if (busy) event.preventDefault() }}
+  aria-labelledby="git-heading"
 >
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Git">
-    <header>
-      <h2>Git</h2>
-      {#if status?.isRepo && status.branch}
-        <span class="branch">
-          {status.branch}
-          {#if status.ahead > 0}<span class="ahead">↑{status.ahead}</span>{/if}
-          {#if status.behind > 0}<span class="behind">↓{status.behind}</span>{/if}
-        </span>
-      {/if}
-      <button class="close" onclick={onclose} aria-label="关闭">×</button>
-    </header>
+  <header class="dialog-header">
+    <h2 id="git-heading">Git</h2>
+    {#if status?.isRepo && status.branch}
+      <span class="branch" title={status.branch}>
+        <span class="branch-name">{status.branch}</span>
+        {#if status.ahead > 0}<span class="ahead">↑{status.ahead}</span>{/if}
+        {#if status.behind > 0}<span class="behind">↓{status.behind}</span>{/if}
+      </span>
+    {/if}
+    <button class="icon-button" disabled={busy} onclick={() => dialog.close()} aria-label="关闭" title="关闭">
+      <Icon name="close" />
+    </button>
+  </header>
 
-    {#if notice}<p class="notice">{notice}</p>{/if}
-    {#if error}<p class="error">{error}</p>{/if}
+  <div class="dialog-content">
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+    {#if error}<p class="studio-error" role="alert">{error}</p>{/if}
 
     {#if status === null}
-      <p class="empty">读取中…</p>
+      {#if loading}<p class="studio-hint">读取中…</p>{/if}
     {:else if !status.isRepo}
-      <p class="empty">当前项目不是 Git 仓库</p>
+      <p class="studio-hint">当前项目不是 Git 仓库</p>
     {:else if status.entries.length === 0}
-      <p class="empty">没有未提交的改动</p>
+      <p class="studio-hint">没有未提交的改动</p>
     {:else}
       <div class="toolbar">
-        <button class="secondary compact" onclick={toggleAll}>
+        <button class="studio-button compact" onclick={toggleAll}>
           {allSelected ? '取消全选' : '全选'}
         </button>
-        <button
-          class="secondary compact"
-          disabled={busy || selected.length === 0}
-          onclick={stageSelected}>暂存选中</button
-        >
-        <button
-          class="secondary compact"
-          disabled={busy || selected.length === 0}
-          onclick={unstageSelected}>取消暂存</button
-        >
-        <button class="secondary compact" disabled={busy} onclick={refresh}>刷新</button>
+        <button class="studio-button compact" disabled={busy || selected.length === 0} onclick={stageSelected}>
+          暂存选中
+        </button>
+        <button class="studio-button compact" disabled={busy || selected.length === 0} onclick={unstageSelected}>
+          取消暂存
+        </button>
+        <button class="studio-button compact" disabled={busy || loading} onclick={refresh}>刷新</button>
       </div>
 
-      <div class="files">
-        {#each status.entries as entry (entry.path)}
-          <div class="row" class:active={diffPath === entry.path}>
-            <input
-              type="checkbox"
-              checked={selected.includes(entry.path)}
-              aria-label={entry.path}
-              onchange={() => toggle(entry.path)}
-            />
-            <span class="badge" class:conflict={entry.index === 'U' || entry.worktree === 'U'}>
-              {badge(entry)}
-            </span>
-            <button class="path" onclick={() => void showDiff(entry)}>{entry.path}</button>
-          </div>
-        {/each}
-        {#if status.truncated}
-          <p class="empty small">列表已截断，只显示前 500 项</p>
+      <div class="changes" class:with-diff={!!diffPath}>
+        <div class="files">
+          {#each status.entries as entry (entry.path)}
+            {@const fileStart = entry.path.lastIndexOf('/') + 1}
+            <div class="row" class:active={diffPath === entry.path}>
+              <input
+                type="checkbox"
+                checked={selected.includes(entry.path)}
+                aria-label={entry.path}
+                onchange={() => toggle(entry.path)}
+              />
+              <span class="file-status" class:conflict={entry.index === 'U' || entry.worktree === 'U'}>
+                {badge(entry)}
+              </span>
+              <button class="path" title={entry.path} aria-label={entry.path} aria-pressed={diffPath === entry.path}
+                onclick={() => void showDiff(entry)}>
+                <span>{entry.path.slice(fileStart)}</span>
+                {#if fileStart}<span class="directory"><bdi>{entry.path.slice(0, fileStart - 1)}</bdi></span>{/if}
+              </button>
+            </div>
+          {/each}
+          {#if status.truncated}
+            <p class="studio-hint">列表已截断，只显示前 500 项</p>
+          {/if}
+        </div>
+        {#if diffPath}
+          <pre class="diff" aria-label={diffPath}>{diffText || '（没有可显示的差异）'}</pre>
         {/if}
       </div>
-
-      {#if diffPath}
-        <pre class="diff">{diffText || '（没有可显示的差异）'}</pre>
-      {/if}
-    {/if}
-
-    {#if status?.isRepo}
-      <footer>
-        <textarea bind:value={message} rows="2" placeholder="提交信息" aria-label="提交信息"></textarea>
-        <div class="buttons">
-          <button class="secondary" disabled={busy} onclick={onclose}>关闭</button>
-          <button class="secondary" disabled={busy} onclick={push}>{busy ? '处理中…' : '推送'}</button>
-          <button
-            class="primary"
-            disabled={busy || selected.length === 0 || message.trim() === ''}
-            onclick={commit}>提交选中 ({selected.length})</button
-          >
-        </div>
-      </footer>
     {/if}
 
     {#if pushOutput}
       <pre class="output">{pushOutput}</pre>
     {/if}
   </div>
-</div>
+
+  {#if status?.isRepo}
+    <footer class="dialog-footer">
+      <textarea class="studio-input" bind:value={message} rows="2"
+        placeholder="提交信息" aria-label="提交信息"></textarea>
+      <div class="buttons">
+        <button class="studio-button" disabled={busy} onclick={() => dialog.close()}>关闭</button>
+        <button class="studio-button outlined" disabled={busy} onclick={push}>{busy ? '处理中…' : '推送'}</button>
+        <button class="studio-button primary"
+          disabled={busy || selected.length === 0 || message.trim() === ''}
+          onclick={commit}>提交选中 ({selected.length})</button>
+      </div>
+    </footer>
+  {/if}
+</dialog>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    background: var(--overlay);
-    z-index: 20;
+  dialog {
+    --dialog-width: 900px;
   }
 
-  .dialog {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: min(860px, 100%);
-    max-height: 88vh;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface-2);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 0.25);
-  }
-
-  header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 16px;
+  .branch, .changes, .output {
+    font-size: 12px;
   }
 
   .branch {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
     color: var(--muted);
     font-family: var(--editor-font);
-    font-size: 12px;
   }
 
-  .ahead {
-    margin-left: 4px;
+  .branch-name, .path span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ahead, .notice, .path:hover {
     color: var(--accent);
   }
 
-  .behind {
-    margin-left: 4px;
+  .behind, .conflict {
     color: var(--danger);
   }
 
-  .close {
-    margin-left: auto;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: 20px;
-    cursor: pointer;
-  }
-
-  .notice,
-  .error,
-  .empty {
+  p {
     margin: 0;
-    font-size: 12px;
-  }
-
-  .notice {
-    color: var(--accent);
-  }
-
-  .error {
-    color: var(--danger);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
-  .empty {
-    padding: 12px 0;
-    color: var(--muted);
+  p:not(:last-child) {
+    margin-bottom: 8px;
   }
 
-  .empty.small {
-    padding: 6px 2px 0;
-    font-size: 11px;
+  .buttons, .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .toolbar {
-    display: flex;
-    gap: 6px;
+    margin: -5px 0 7px;
+  }
+
+  .toolbar button:last-child {
+    margin-left: auto;
+  }
+
+  .changes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, auto);
+    max-height: 44vh;
+    border-top: 1px solid var(--line);
+  }
+
+  .changes.with-diff {
+    grid-template-columns: minmax(240px, 34%) minmax(0, 1fr);
+    height: 44vh;
   }
 
   .files {
     overflow: auto;
-    max-height: 34vh;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 4px;
+    padding: 4px 0;
   }
 
   .row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 3px 6px;
-    border-radius: 6px;
+    padding: 0 7px;
+    color: var(--muted);
+    font-family: var(--editor-font);
+  }
+
+  .row:hover {
+    background: var(--hover);
   }
 
   .row.active {
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    background: var(--selected);
   }
 
-  .badge {
+  input {
+    margin: 0;
+  }
+
+  .file-status {
     flex: none;
-    min-width: 22px;
-    padding: 1px 5px;
-    border-radius: 5px;
-    background: var(--surface);
-    color: var(--muted);
-    font-family: var(--editor-font);
-    font-size: 11px;
+    min-width: 2ch;
     text-align: center;
   }
 
-  .badge.conflict {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-
   .path {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
     flex: 1;
-    overflow: hidden;
-    padding: 2px 4px;
+    min-width: 0;
+    padding: 5px 2px;
     border: 0;
     background: transparent;
     color: var(--text);
-    font-family: var(--editor-font);
-    font-size: 12px;
-    text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font: inherit;
+    text-align: start;
     cursor: pointer;
   }
 
-  .path:hover {
-    color: var(--accent);
+  .directory {
+    flex: 1;
+    direction: rtl;
+    text-align: left;
+    color: var(--muted);
+    font-size: 11px;
   }
 
-  .diff,
-  .output {
+  .diff, .output {
     overflow: auto;
-    max-height: 26vh;
     margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    padding: 10px 12px;
     background: var(--surface);
-    color: var(--text);
     font-family: var(--editor-font);
-    font-size: 11px;
-    line-height: 1.5;
+    line-height: 1.55;
     white-space: pre;
   }
 
+  .diff {
+    border-left: 1px solid var(--line);
+  }
+
   .output {
+    margin-top: 10px;
     max-height: 14vh;
     color: var(--muted);
   }
 
-  footer {
-    display: flex;
+  .dialog-footer {
     flex-direction: column;
-    gap: 8px;
+    align-items: stretch;
   }
 
   textarea {
-    width: 100%;
-    padding: 7px 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
+    max-height: 20vh;
     resize: vertical;
   }
 
   .buttons {
-    display: flex;
     justify-content: flex-end;
-    gap: 8px;
-  }
-
-  button {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 7px 12px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  button.primary {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--on-accent, white);
-  }
-
-  button.compact {
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 </style>

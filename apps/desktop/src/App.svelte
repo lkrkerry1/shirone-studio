@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount } from 'svelte'
   import type {
     CollectionEdit,
     DataCollection,
@@ -22,7 +22,6 @@
   import { resolveAssetPath } from './assets'
   import { canApplyDocumentRead, confirmSavedHash, reconcileSavedBuffer } from './document-save'
   import { relativeToRoot } from './publication-check'
-  import { matchesContent } from './content-search'
   import { appendContestProblems, inspectContestArticle } from './contest-article'
   import { activeOutlineHeading, outlineBodyOffset, readDocumentOutline } from './document-outline'
   import {
@@ -39,6 +38,9 @@
     saveRichEditing,
   } from './settings'
   import { documentDirectory, pastedImageName, readFileBase64 } from './paste-image'
+  import Icon from './Icon.svelte'
+  import ContentSidebar from './ContentSidebar.svelte'
+  import appIcon from '../src-tauri/icons/128x128.png'
   import CodeEditor from './CodeEditor.svelte'
   import DocumentOutline from './DocumentOutline.svelte'
   import DataCollectionEditor from './DataCollectionEditor.svelte'
@@ -57,11 +59,11 @@
   let types = $state<ContentTypeDefinition[]>([])
   let editorExtensions = $state<Extension[]>([])
   let summaries = $state<Record<string, ContentSummary[]>>({})
-  let searchOpen = $state(false)
-  let searchQuery = $state('')
-  let draftsOnly = $state(false)
-  let searchIndex = $state(0)
-  let searchInput = $state<HTMLInputElement>()
+  let sidebar: ReturnType<typeof ContentSidebar>
+  let showSidebar = $state(true)
+  let projectMenu: HTMLDivElement
+  let documentMenu = $state<HTMLDivElement>()
+  let newType = $state<string>()
   let templates = $state<ContentTemplate[]>([])
   let platforms = $state<PlatformAdapter[]>([])
   let showNew = $state(false)
@@ -102,35 +104,24 @@
   /** Set when a close attempt could not save; the next close discards instead. */
   let discardOnClose = false
   let deleteTarget = $state<{ type: ContentTypeDefinition; item: ContentSummary } | null>(null)
-  let contextMenu = $state<{
-    x: number
-    y: number
-    type: ContentTypeDefinition
-    item: ContentSummary
-  } | null>(null)
   let deleting = $state(false)
   let deleteError = $state('')
 
-  const groups = $derived([...new Set(types.map((type) => type.group))])
-  const displayedSummaries = $derived(
-    searchOpen
-      ? Object.fromEntries(Object.entries(summaries).map(([id, items]) => [
-          id, items.filter((item) => matchesContent(item, searchQuery, draftsOnly)),
-        ]))
-      : summaries,
-  )
-  const searchResults = $derived(groups.flatMap((group) =>
-    types.filter((type) => type.group === group)
-      .flatMap((type) => (displayedSummaries[type.id] ?? []).map((item) => ({ type, item }))),
-  ))
-  const searchSelection = $derived(searchOpen ? searchResults[searchIndex]?.item : undefined)
+  const projectName = $derived(layout?.root.split(/[\\/]/).filter(Boolean).at(-1) || 'Shirone Studio')
+  const documentPath = $derived(current && layout
+    ? layout.root.replace(/[\\/]+$/, '') + '/' + current.path
+    : '')
   const currentType = $derived(
     current ? types.find((candidate) => candidate.id === current?.type) : undefined,
   )
   const collection = $derived(currentType?.collection ? current?.data as DataCollection | undefined : undefined)
   const pageSettings = $derived(currentType?.pageSettings ? current?.data as PageSettings | undefined : undefined)
   const supportsOutline = $derived(currentType?.kind === 'markdown-frontmatter' || currentType?.kind === 'markdown-plain')
-  const activeRightTab = $derived(rightTab === 'outline' && !supportsOutline ? 'info' : rightTab)
+  const activeRightTab = $derived.by(() => {
+    if (rightTab === 'outline' && supportsOutline) return 'outline'
+    if (currentType?.supports.preview && (rightTab === 'preview' || !currentType.fields?.length)) return 'preview'
+    return 'info'
+  })
   const outlineHeadings = $derived(showInfo && activeRightTab === 'outline' ? readDocumentOutline(body) : [])
   const bodyOffset = $derived(outlineBodyOffset(rawFrontmatter, richEditing))
   const activeOutline = $derived(activeOutlineHeading(outlineHeadings, editorCursor - bodyOffset))
@@ -473,7 +464,12 @@
       conflict = false
       discardOnClose = false
       saveState = options.silent ? '已自动保存' : '已保存'
-      if (!options.silent) await refresh()
+      if (options.silent) {
+        // Keep the draft filter and sidebar in sync without listing the whole project on each autosave.
+        const items = summaries[type.id]
+        const index = items?.findIndex((item) => item.path === fresh.path) ?? -1
+        if (items && index >= 0) items[index] = fresh.meta
+      } else await refresh()
       try {
         if (layout) {
           const stat = await context.host.stat(layout.root, document.path)
@@ -519,7 +515,6 @@
   }
 
   function requestDelete(type: ContentTypeDefinition, item: ContentSummary) {
-    contextMenu = null
     deleteError = ''
     deleteTarget = { type, item }
   }
@@ -541,6 +536,7 @@
         body = ''
         originalBody = ''
         dirty = false
+        conflict = false
         saveState = ''
       }
       deleteTarget = null
@@ -676,46 +672,20 @@
     appendPath = ''
   }
 
-  async function showSearch() {
-    searchOpen = true
-    await tick()
-    searchInput?.focus()
-    searchInput?.select()
+  function showSearch() {
+    projectMenu.hidePopover()
+    documentMenu?.hidePopover()
+    showSidebar = true
+    void sidebar.showSearch()
   }
 
-  function closeSearch() {
-    searchOpen = false
-    searchQuery = ''
-    draftsOnly = false
-    searchIndex = 0
+  function newContent(type?: string) {
+    newType = type
+    showNew = true
   }
 
-  async function openFromSidebar(type: ContentTypeDefinition, item: ContentSummary) {
-    if (await open(type, item)) {
-      if (searchOpen) closeSearch()
-      await tick()
-      document.querySelector<HTMLElement>('.cm-content')?.focus()
-    }
-  }
-
-  function handleSearchKey(event: KeyboardEvent) {
-    if (event.isComposing) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      closeSearch()
-      return
-    }
-    if (!searchResults.length) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      const result = searchResults[Math.min(searchIndex, searchResults.length - 1)]!
-      void openFromSidebar(result.type, result.item)
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      const offset = event.key === 'ArrowDown' ? 1 : -1
-      searchIndex = (searchIndex + offset + searchResults.length) % searchResults.length
-      void tick().then(() => document.getElementById('content-search-selection')?.scrollIntoView({ block: 'nearest' }))
-    }
+  function showModal(dialog: HTMLDialogElement) {
+    dialog.showModal()
   }
 
   function toggleRichEditing() {
@@ -752,10 +722,12 @@
 
   async function reloadRoot() {
     if (saving || deleting) return
+    showSettings = false
     if (dirty) {
       await save({ silent: true })
       if (dirty) return
     }
+    sidebar.closeSearch()
     saveProjectRoot(projectRoot.trim())
     openVersion++
     current = null
@@ -771,162 +743,113 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKey} onclick={() => (contextMenu = null)} />
+<svelte:window onkeydown={handleKey} />
 
-<div class="app">
+<div class="app" class:with-sidebar={showSidebar}>
   <header class="topbar">
-    <div class="brand">Shirone Studio</div>
-    <div class="workspace">
-      <input
-        class="root-input"
-        bind:value={projectRoot}
-        aria-label="项目根目录"
-        spellcheck="false"
-      />
-      <button class="secondary" onclick={reloadRoot}>重新加载</button>
-    </div>
-    <div class="actions">
-      <button class="secondary" disabled={!layout || loading} onclick={() => (showNew = true)}>新建</button>
-      <button
-        class="secondary"
-        disabled={!layout || !context}
-        onclick={() => (showGit = true)}
-      >
-        Git
+    <div class="project-actions">
+      <button class="icon-button" aria-expanded={showSidebar} aria-controls="content-sidebar"
+        title={showSidebar ? '收起侧栏' : '展开侧栏'} aria-label={showSidebar ? '收起侧栏' : '展开侧栏'}
+        onclick={() => {
+          if (showSidebar) sidebar.closeSearch()
+          showSidebar = !showSidebar
+        }}>
+        <Icon name="sidebar" size={17} />
       </button>
-      <button class="secondary" disabled={!context} onclick={() => (showSettings = true)}>设置</button>
-      <button class="primary" disabled={!current || !dirty} onclick={() => void save()}>保存</button>
+      <button class="studio-button project" popovertarget="project-menu" disabled={!context || loading}
+        title={layout?.root || '项目设置'}>
+        <span>{projectName}</span><Icon name="chevronDown" size={13} />
+      </button>
+      <div class="studio-menu" id="project-menu" popover="auto" bind:this={projectMenu}>
+        {#if layout}<div class="path">{layout.root}</div>{/if}
+        <button class="studio-button" onclick={() => { projectMenu.hidePopover(); showSettings = true }}>
+          <Icon name="settings" />项目设置
+        </button>
+        {#if layout}
+          <button class="studio-button" disabled={saving || deleting}
+            onclick={() => { projectMenu.hidePopover(); void reloadRoot() }}>
+            <Icon name="reload" />重新加载
+          </button>
+        {/if}
+      </div>
+    </div>
+
+    <div class="doctitle" title={current?.title}>
+      {#if current}
+        {#if pageSettings}<span>页面配置 / </span>{/if}{current.title}
+      {/if}
+    </div>
+
+    <div class="doc-actions">
+      {#if current}
+        {#if !collection && !pageSettings}
+          <button class="studio-button compact mode" onclick={toggleRichEditing}
+            aria-label={richEditing ? '切到源码' : '切到富文本'} title={richEditing ? '切到源码' : '切到富文本'}>
+            <Icon name={richEditing ? 'source' : 'edit'} />{richEditing ? '源码' : '富文本'}
+          </button>
+          <button class="icon-button" class:active={showInfo} aria-expanded={showInfo}
+            aria-label={showInfo ? '收起右侧面板' : '展开右侧面板'} title={showInfo ? '收起右侧面板' : '属性、预览与目录'}
+            onclick={toggleInfoPanel}><Icon name="inspector" size={17} /></button>
+        {/if}
+        <button class="icon-button" aria-label="更多操作" title="更多操作" popovertarget="document-menu">
+          <Icon name="more" size={18} />
+        </button>
+        <div class="studio-menu" id="document-menu" popover="auto" bind:this={documentMenu}>
+          <div class="path">{documentPath}</div>
+          {#if current.type === 'posts'}
+            <button class="studio-button" onclick={() => {
+              documentMenu?.hidePopover()
+              publicationPath = current?.path ?? ''
+            }}><Icon name="publish" />发布检查</button>
+          {/if}
+          {#if canAppendContest}
+            <button class="studio-button" onclick={() => {
+              documentMenu?.hidePopover()
+              appendPath = current?.path ?? ''
+            }}><Icon name="plus" />追加比赛题目</button>
+          {/if}
+          {#if currentType?.remove}
+            <button class="studio-button destructive" onclick={() => {
+              documentMenu?.hidePopover()
+              if (current && currentType) requestDelete(currentType, current.meta)
+            }}><Icon name="trash" />删除</button>
+          {/if}
+        </div>
+      {/if}
     </div>
   </header>
 
   <div class="body">
-    <aside class="sidebar">
-      {#if searchOpen}
-        <div class="sidebar-search">
-          <input
-            bind:this={searchInput}
-            bind:value={searchQuery}
-            oninput={() => (searchIndex = 0)}
-            onkeydown={handleSearchKey}
-            aria-label="查找标题、题号或标签"
-            placeholder="标题、题号或标签"
-            spellcheck="false"
-          />
-          <div class="search-actions">
-            <button class="secondary compact" aria-pressed={draftsOnly} class:active={draftsOnly}
-              onclick={() => { draftsOnly = !draftsOnly; searchIndex = 0; searchInput?.focus() }}>只看草稿</button>
-            <button class="secondary compact" onclick={closeSearch}>关闭</button>
-          </div>
-        </div>
-      {:else}
-        <button class="secondary sidebar-find" disabled={loading || !layout} onclick={showSearch}
-          title="Ctrl+P" aria-keyshortcuts="Control+P">查找内容</button>
-      {/if}
-      {#if loading}
-        <div class="loading">加载中…</div>
-      {:else if searchOpen && searchResults.length === 0}
-        <p class="loading">没有匹配的内容</p>
-      {:else}
-        {#each groups as group}
-          {@const groupTypes = types.filter(
-            (type) => type.group === group && (displayedSummaries[type.id]?.length ?? 0) > 0,
-          )}
-          {#if groupTypes.length > 0}
-            <section class="group">
-              <h2>{group}</h2>
-              {#each groupTypes as type}
-                <div class="type">
-                  <div class="type-label">{type.label}</div>
-                  {#each displayedSummaries[type.id] ?? [] as item}
-                    <button
-                      class:active={current?.type === type.id && current?.id === item.id}
-                      class:search-selection={searchSelection === item}
-                      id={searchSelection === item ? 'content-search-selection' : undefined}
-                      class="item"
-                      onclick={() => void openFromSidebar(type, item)}
-                      oncontextmenu={(event) => {
-                        if (!type.remove) return
-                        event.preventDefault()
-                        contextMenu = {
-                          x: event.clientX,
-                          y: event.clientY,
-                          type,
-                          item,
-                        }
-                      }}
-                    >
-                      <span class="item-title">{item.title}</span>
-                      {#if item.date}<span class="item-date">{item.date.slice(0, 10)}</span>{/if}
-                    </button>
-                  {/each}
-                </div>
-              {/each}
-            </section>
-          {/if}
-        {/each}
-      {/if}
+    <aside class="sidebar" id="content-sidebar" hidden={!showSidebar}>
+      <ContentSidebar bind:this={sidebar} {types} {summaries} {current} {loading} ready={!!layout && !loading}
+        onopen={open} onnew={newContent} onremove={requestDelete}
+        onsettings={() => showSettings = true} ongit={() => showGit = true} />
     </aside>
 
     <main class="main">
       {#if error}
-        <div class="error">{error}</div>
+        <div class="notice error" role="alert"><Icon name="alert" /><span>{error}</span></div>
       {/if}
       {#if conflict}
-        <div class="conflict">
-          <span>文件已在外部被修改，当前内容尚未保存。</span>
-          <button class="compact" onclick={reloadFromDisk}>重新加载</button>
-          <button class="compact primary" onclick={() => void save({ force: true })}>覆盖保存</button>
+        <div class="notice conflict" role="alert">
+          <Icon name="alert" /><span>文件已在外部被修改，当前内容尚未保存。</span>
+          <button class="studio-button compact" onclick={reloadFromDisk}>重新加载</button>
+          <button class="studio-button compact primary" onclick={() => void save({ force: true })}>覆盖保存</button>
         </div>
       {/if}
-      {#if !layout && !loading && !error}
-        <p class="loading">请在「设置 → 通用」填写博客项目根目录，再点击「重新加载」。</p>
-      {/if}
-      {#if current}
-        <div class="docbar">
-          <div class="docmeta">
-            <div class="doctitle">{current.title}</div>
-            <div class="docpath">{current.path}</div>
-          </div>
-          <div class="docstatus">
-            {dirty ? '未保存' : saveState || '已同步'}
-            {#if current.type === 'posts'}
-              <button class="secondary compact" onclick={() => (publicationPath = current?.path ?? '')}>
-                发布检查
-              </button>
-            {/if}
-            {#if canAppendContest}
-              <button class="secondary compact" onclick={() => (appendPath = current?.path ?? '')}>
-                追加比赛题目
-              </button>
-            {/if}
-            {#if !collection && !pageSettings}
-            <button
-              class="secondary compact"
-              class:active={richEditing}
-              onclick={toggleRichEditing}
-            >
-              {richEditing ? '切到源码' : '切到富文本'}
-            </button>
-            <button
-              class="secondary compact"
-              class:active={showInfo}
-              onclick={toggleInfoPanel}
-            >
-              {showInfo ? '收起属性' : '属性'}
-            </button>
-            {/if}
-            {#if currentType?.remove}
-            <button
-              class="secondary compact danger"
-              onclick={() => {
-                if (current && currentType) requestDelete(currentType, current.meta)
-              }}
-            >
-              删除
-            </button>
-            {/if}
-          </div>
+      {#if !current && !loading}
+        <div class="empty">
+          <img src={appIcon} alt="" width="54" height="54" />
+          <h1>Shirone Studio</h1>
+          {#if layout}
+            <button class="studio-button" onclick={() => newContent()}><Icon name="edit" />新建内容</button>
+            <button class="studio-button" onclick={showSearch}><Icon name="search" />查找内容 <kbd>Ctrl+P</kbd></button>
+          {:else if context}
+            <button class="studio-button" onclick={() => showSettings = true}><Icon name="folder" />打开项目</button>
+            <p>在设置中填写博客项目根目录，然后点击「重新加载」。</p>
+          {/if}
         </div>
+      {:else if current}
         {#if pageSettings}
           {#key current.path}
             <PageSettingsEditor settings={pageSettings} onapply={editSettings} />
@@ -936,82 +859,75 @@
             <DataCollectionEditor {collection} onedit={editCollection} />
           {/key}
         {:else}
-        <div class="docbody" class:with-info={showInfo && !!currentType}>
-          <div class="editor-column">
-            <div class="editor">
-              <CodeEditor
-                lineWrapping={editorLineWrapping}
-                tabSize={editorTabSize}
-                lintVersion={settingsVersion}
-                bind:this={editor}
-                value={richEditing ? body : sourceText}
-                docId={current.path}
-                onChange={updateFromEditor}
-                onCursorChange={(position) => (editorCursor = position)}
-                lintSource={lintEnabled
-                  ? (text) =>
-                      context?.lint.check(text, current?.type ?? 'posts', { category: lintCategory }) ??
-                      []
-                  : undefined}
-                extensions={editorExtensions}
-                rich={richEditing}
-                resolveAsset={resolvePreviewAsset}
-                renderTable={renderTableSnippet}
-                onImageFile={insertImageFile}
-                onImageError={imageError}
-              />
-            </div>
-          </div>
-          {#if showInfo && currentType}
-            <aside class="info-column">
-              <div class="right-tabs">
-                <button
-                  class:active={activeRightTab === 'info'}
-                  aria-pressed={activeRightTab === 'info'}
-                  onclick={() => (rightTab = 'info')}>内容信息</button
-                >
-                <button
-                  class:active={activeRightTab === 'preview'}
-                  aria-pressed={activeRightTab === 'preview'}
-                  disabled={!currentType.supports.preview}
-                  onclick={() => (rightTab = 'preview')}>预览</button
-                >
-                {#if supportsOutline}
+          <div class="docbody" class:with-info={showInfo && !!currentType}>
+            <CodeEditor
+              lineWrapping={editorLineWrapping}
+              tabSize={editorTabSize}
+              lintVersion={settingsVersion}
+              bind:this={editor}
+              value={richEditing ? body : sourceText}
+              docId={current.path}
+              onChange={updateFromEditor}
+              onCursorChange={(position) => (editorCursor = position)}
+              lintSource={lintEnabled
+                ? (text) =>
+                    context?.lint.check(text, current?.type ?? 'posts', { category: lintCategory }) ??
+                    []
+                : undefined}
+              extensions={editorExtensions}
+              rich={richEditing}
+              resolveAsset={resolvePreviewAsset}
+              renderTable={renderTableSnippet}
+              onImageFile={insertImageFile}
+              onImageError={imageError}
+            />
+            {#if showInfo && currentType}
+              <aside class="info-column" aria-label={currentType.label + '面板'}>
+                <div class="right-tabs">
+                  {#if currentType.fields?.length}
+                    <button
+                      class:active={activeRightTab === 'info'}
+                      aria-pressed={activeRightTab === 'info'}
+                      onclick={() => (rightTab = 'info')}>属性</button>
+                  {/if}
                   <button
-                    class:active={activeRightTab === 'outline'}
-                    aria-pressed={activeRightTab === 'outline'}
-                    onclick={() => (rightTab = 'outline')}
-                  >目录</button>
-                {/if}
-              </div>
-              {#if activeRightTab === 'info'}
-                <div class="info-head">
-                  <strong>{currentType.label}</strong>
-                  {#if currentType.fields?.some((field) => field.key === 'updated')}
+                    class:active={activeRightTab === 'preview'}
+                    aria-pressed={activeRightTab === 'preview'}
+                    disabled={!currentType.supports.preview}
+                    onclick={() => (rightTab = 'preview')}>预览</button>
+                  {#if supportsOutline}
+                    <button
+                      class:active={activeRightTab === 'outline'}
+                      aria-pressed={activeRightTab === 'outline'}
+                      onclick={() => (rightTab = 'outline')}
+                    >目录</button>
+                  {/if}
+                  {#if activeRightTab === 'info' && currentType.fields?.some((field) => field.key === 'updated')}
                     <label class="auto-toggle">
                       <input type="checkbox" bind:checked={updatedAuto} />
                       自动修改于
                     </label>
                   {/if}
                 </div>
-                <ContentInfoPanel
-                  fields={currentType.fields ?? []}
-                  value={current.frontmatter ?? {}}
-                  onChange={updateFrontmatter}
-                  {context}
-                />
-              {:else if activeRightTab === 'outline'}
-                <DocumentOutline
-                  headings={outlineHeadings}
-                  active={activeOutline}
-                  onjump={(position) => editor?.jumpTo(bodyOffset + position)}
-                />
-              {:else}
-                <PreviewPane html={previewHtml} resolveAsset={resolvePreviewAsset} fontSize={previewFontSize} />
-              {/if}
-            </aside>
-          {/if}
-        </div>
+                {#if activeRightTab === 'info'}
+                  <ContentInfoPanel
+                    fields={currentType.fields ?? []}
+                    value={current.frontmatter ?? {}}
+                    onChange={updateFrontmatter}
+                    {context}
+                  />
+                {:else if activeRightTab === 'outline'}
+                  <DocumentOutline
+                    headings={outlineHeadings}
+                    active={activeOutline}
+                    onjump={(position) => editor?.jumpTo(bodyOffset + position)}
+                  />
+                {:else}
+                  <PreviewPane html={previewHtml} resolveAsset={resolvePreviewAsset} fontSize={previewFontSize} />
+                {/if}
+              </aside>
+            {/if}
+          </div>
         {/if}
       {/if}
     </main>
@@ -1019,19 +935,24 @@
 
   <footer class="statusbar">
     {#if lintDiagnostics.length > 0}
-      <span>{lintDiagnostics.length} 条排版提示</span>
+      <span class="lint-count"><Icon name="alert" size={13} />{lintDiagnostics.length} 条排版提示</span>
       {#if fixableLint.length > 0}
-        <button class="compact" title="应用所有可自动修复的排版问题" onclick={fixAllLint}>
-          一键修复
-        </button>
+        <button class="studio-button" title="应用所有可自动修复的排版问题" onclick={fixAllLint}>一键修复</button>
       {/if}
     {/if}
-    <button
-      class="compact autosave"
-      class:active={autosave}
-      title="停止输入后自动保存"
-      onclick={toggleAutosave}>自动保存</button
-    >
+    <div class="save-actions">
+      {#if current}
+        <span aria-live="polite" class:dirty>{saving ? '保存中…' : dirty ? '未保存' : saveState || '已同步'}</span>
+        {#if dirty}
+          <button class="studio-button" title="保存 (Ctrl+S)" aria-keyshortcuts="Control+S"
+            disabled={saving || deleting} onclick={() => void save()}>保存</button>
+        {/if}
+      {/if}
+      <button class="studio-button autosave" title="停止输入后自动保存"
+        aria-pressed={autosave} onclick={toggleAutosave}>
+        {#if autosave}<Icon name="check" size={13} />{/if}自动保存{autosave ? '' : '已关'}
+      </button>
+    </div>
   </footer>
 
   {#if showSettings && context && plugins}
@@ -1055,7 +976,10 @@
         settingsVersion += 1
         applySettings()
       }}
-      onclose={() => (showSettings = false)}
+      onclose={() => {
+        showSettings = false
+        if (layout) projectRoot = layout.root
+      }}
     />
   {/if}
 
@@ -1076,6 +1000,7 @@
 
   {#if (showNew || appendPath) && context}
     <NewContentDialog
+      initialType={newType}
       {context}
       {types}
       {templates}
@@ -1088,507 +1013,200 @@
         showNew = false
         await refresh()
         const summary = (summaries[type.id] ?? []).find((item) => item.id === id)
-        if (summary) await open(type, summary)
+        if (summary && await open(type, summary)) await sidebar.revealCurrent(type.id)
       }}
     />
   {/if}
 
-  {#if contextMenu}
-    <div class="context-menu" style="left: {contextMenu.x}px; top: {contextMenu.y}px" role="menu">
-      <button
-        class="danger"
-        role="menuitem"
-        onclick={() => {
-          if (contextMenu) requestDelete(contextMenu.type, contextMenu.item)
-        }}
-      >
-        删除
-      </button>
-    </div>
-  {/if}
-
   {#if deleteTarget}
-    <div
-      class="overlay"
-      role="presentation"
-      onclick={(event) => {
-        if (event.target === event.currentTarget && !deleting) deleteTarget = null
-      }}
-    >
-      <div class="dialog" role="dialog" aria-modal="true" aria-label="删除内容">
-        <h2>删除「{deleteTarget.item.title}」？</h2>
-        <p>文件会从磁盘删除，无法撤销。</p>
-        {#if deleteError}<p class="delete-error">{deleteError}</p>{/if}
-        <div class="buttons">
-          <button disabled={deleting} onclick={() => (deleteTarget = null)}>取消</button>
-          <button class="danger" disabled={deleting} onclick={() => void confirmDelete()}>
-            {deleting ? '删除中…' : '删除'}
-          </button>
-        </div>
+    <dialog class="studio-dialog" use:showModal closedby="any" aria-labelledby="delete-heading"
+      onclose={() => deleteTarget = null} oncancel={(event) => { if (deleting) event.preventDefault() }}>
+      <header class="dialog-header"><h2 id="delete-heading">删除内容</h2></header>
+      <div class="dialog-content">
+        删除「{deleteTarget.item.title}」？文件会从磁盘删除，无法撤销。
+        {#if deleteError}<p class="studio-error" role="alert">{deleteError}</p>{/if}
       </div>
-    </div>
+      <footer class="dialog-footer">
+        <button class="studio-button" disabled={deleting} onclick={() => deleteTarget = null}>取消</button>
+        <button class="studio-button danger" disabled={deleting || saving} onclick={() => void confirmDelete()}>
+          {deleting ? '删除中…' : '删除'}
+        </button>
+      </footer>
+    </dialog>
   {/if}
 </div>
 
 <style>
   .app {
-    display: flex;
-    flex-direction: column;
+    --sidebar-width: clamp(212px, 18.5vw, 260px);
+    --side-bg: color-mix(in srgb, var(--surface) 70%, var(--surface-2));
+    display: grid;
+    grid-template-rows: 42px minmax(0, 1fr) 26px;
     height: 100vh;
-    background: var(--surface);
+    background: var(--surface-2);
   }
 
   .topbar {
     display: grid;
-    grid-template-columns: auto minmax(280px, 1fr) auto;
-    align-items: center;
-    gap: 16px;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--sidebar-width);
+    border-bottom: 1px solid var(--line);
+    user-select: none;
   }
 
-  .brand {
-    font-weight: 800;
-    letter-spacing: 0.02em;
-  }
-
-  .workspace {
-    display: flex;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .root-input {
-    flex: 1;
-    min-width: 0;
-    padding: 7px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-  }
-
-  .actions {
+  .project-actions, .doc-actions, .right-tabs, .notice, .statusbar, .save-actions, .lint-count {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 5px;
   }
 
-  button {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 7px 12px;
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    background: var(--surface);
-    color: var(--text);
+  .project-actions, .doc-actions { padding: 0 12px; min-width: 0; }
+  .with-sidebar .project-actions, .sidebar {
+    background: var(--side-bg);
+    border-right: 1px solid var(--line);
   }
-
-  button:disabled {
-    cursor: default;
-    opacity: 0.45;
-  }
-
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent, white);
-  }
-
-  .body {
-    display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-    min-height: 0;
-    flex: 1;
-  }
-
-  .sidebar {
-    border-right: 1px solid var(--border);
-    overflow: auto;
-    padding: 12px;
-    background: var(--surface-2);
-  }
-
-  .sidebar-find {
-    width: 100%;
-  }
-
-  .sidebar-search {
-    display: grid;
+  .project {
+    min-width: 0;
     gap: 6px;
+    padding: 4px 7px;
+    font-size: 14px;
+    font-weight: 500;
   }
 
-  .sidebar-search input {
-    width: 100%;
-    min-width: 0;
-    padding: 7px 9px;
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    font: inherit;
-  }
-
-  .search-actions {
-    display: flex;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  .item.search-selection {
-    border-color: var(--accent);
-    background: var(--surface);
-  }
-
-  .group h2 {
-    margin: 14px 6px 6px;
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .type-label {
-    padding: 4px 8px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-
-  .item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    width: 100%;
-    margin: 2px 0;
-    padding: 7px 9px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    text-align: left;
-  }
-
-  .item:hover {
-    background: var(--surface);
-  }
-
-  .item.active {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  }
-
-  .item-title {
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .item-date {
-    font-size: 11px;
-    color: var(--muted);
-  }
-
-  .main {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-  }
-
-  .docbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--border);
+  .project > span, .doctitle {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .doctitle {
+    padding: 0 14px;
+    align-self: center;
+    text-align: center;
     font-size: 14px;
-    font-weight: 700;
+    font-weight: 500;
   }
 
-  .docpath {
-    margin-top: 2px;
-    font-size: 11px;
+  .doctitle span { color: var(--muted); }
+  .doc-actions { justify-content: flex-end; color: var(--muted); }
+  .doc-actions .active { color: var(--accent); background: var(--selected); }
+  .mode { gap: 5px; }
+  #project-menu, #document-menu {
+    top: 38px;
+    width: max-content;
+    min-width: 196px;
+    max-width: 340px;
+  }
+  #project-menu { left: 44px; }
+  #document-menu { right: 12px; }
+  .path {
+    padding: 7px 9px;
     color: var(--muted);
+    overflow-wrap: anywhere;
+    user-select: text;
+    line-height: 1.5;
+    font-size: 12px;
   }
+  .path:not(:only-child) { border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 
-  .docstatus {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    color: var(--muted);
-  }
-
-  .compact {
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-
-  /* Flat toggles in the document bar show whether their panel is open. */
-  .docstatus button.active {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--text);
-  }
-
-  .docbody {
+  .body, .docbody {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
-
-  .docbody.with-info {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
-
-  .editor-column {
+  .with-sidebar .body { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
+  .main, .sidebar:not([hidden]), .info-column {
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
   }
 
-  .info-column {
+  .empty {
     display: flex;
     flex-direction: column;
-    min-height: 0;
-    border-left: 1px solid var(--border);
-    background: var(--surface-2);
-  }
-
-  .right-tabs {
-    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
     gap: 4px;
-    padding: 8px 10px 0;
-    border-bottom: 1px solid var(--border);
+    padding-bottom: 8vh;
   }
+  .empty img { border-radius: 11px; }
+  h1 { margin: 6px 0 15px; font-size: 22px; font-weight: 500; }
+  .empty .studio-button {
+    min-width: 164px;
+    justify-content: flex-start;
+    gap: 10px;
+    color: var(--accent);
+    font-size: 14px;
+    padding: 9px 12px;
+  }
+  .empty .studio-button:only-of-type { min-width: 0; }
+  .empty kbd { margin-left: auto; font: inherit; font-size: 12px; color: var(--muted); }
+  .empty p { margin: 5px 0; font-size: 12px; color: var(--muted); }
 
+  .docbody { flex: 1; }
+  .docbody.with-info { grid-template-columns: minmax(0, 1fr) clamp(296px, 24vw, 340px); }
+  .info-column {
+    border-left: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 34%, var(--surface-2));
+  }
+  .right-tabs {
+    gap: 17px;
+    flex: none;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
   .right-tabs button {
+    height: 40px;
     border: 0;
+    padding: 0 2px;
     border-bottom: 2px solid transparent;
-    border-radius: 0;
-    padding: 6px 10px;
     background: transparent;
+    font-size: 13px;
     color: var(--muted);
   }
-
+  .right-tabs button:enabled:hover { color: var(--text); }
   .right-tabs button.active {
     border-bottom-color: var(--accent);
-    color: var(--text);
-  }
-
-  .info-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-  }
-
-  .auto-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 400;
-  }
-
-  .editor {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .error {
-    margin: 12px 20px 0;
-    padding: 10px 12px;
-    border: 1px solid color-mix(in oklab, var(--danger) 45%, var(--border));
-    border-radius: 8px;
-    background: var(--danger-bg);
-    color: var(--danger);
-    font-size: 12px;
-    white-space: pre-wrap;
-  }
-
-  .conflict {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 12px 20px 0;
-    padding: 10px 12px;
-    border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--border));
-    border-radius: 8px;
-    background: color-mix(in oklab, var(--accent) 10%, transparent);
-    color: var(--text);
-    font-size: 12px;
-  }
-
-  .conflict span {
-    flex: 1;
-  }
-
-  .conflict button.primary {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--on-accent, white);
-  }
-
-  .loading {
-    padding: 20px;
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  .statusbar {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    padding: 5px 12px;
-    border-top: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 11px;
-  }
-
-  .statusbar .autosave {
-    margin-left: auto;
-  }
-
-  .statusbar button.active {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
     color: var(--accent);
   }
-
-  @media (max-width: 1100px) {
-    .docbody,
-    .docbody.with-info {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .info-column {
-      display: none;
-    }
-  }
-
-  @media (max-width: 900px) {
-    .body {
-      grid-template-columns: 220px minmax(0, 1fr);
-    }
-
-    .topbar {
-      grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .actions {
-      grid-column: 1 / -1;
-      justify-content: flex-end;
-    }
-  }
-
-  .context-menu {
-    position: fixed;
-    z-index: 40;
-    min-width: 96px;
-    padding: 4px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
-    box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
-  }
-
-  .context-menu button {
-    display: block;
-    width: 100%;
-    padding: 5px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    text-align: left;
+  .auto-toggle {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
+    gap: 6px;
     cursor: pointer;
-  }
-
-  .context-menu button.danger:hover {
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-
-  .docstatus button.danger {
-    border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
-    color: var(--danger);
-  }
-
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    background: var(--overlay);
-  }
-
-  .dialog {
-    width: min(420px, 100%);
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface-2);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 0.25);
-  }
-
-  .dialog h2 {
-    margin: 0 0 8px;
-    font-size: 15px;
-  }
-
-  .dialog p {
-    margin: 0 0 10px;
     color: var(--muted);
     font-size: 12px;
   }
+  .auto-toggle input { margin: 0; }
 
-  .dialog .delete-error {
-    color: var(--danger);
-  }
-
-  .dialog .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-
-  .dialog button {
-    padding: 7px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
+  .notice {
+    gap: 10px;
+    flex: none;
+    padding: 7px 16px;
     font-size: 12px;
-    cursor: pointer;
+    background: var(--selected);
   }
+  .error {
+    white-space: pre-wrap;
+    color: var(--danger);
+    background: var(--danger-bg);
+    overflow: auto;
+    max-height: 25vh;
+  }
+  .notice span { flex: 1; overflow-wrap: anywhere; }
 
-  .dialog button.danger {
-    border-color: var(--danger);
-    background: var(--danger);
-    color: var(--on-danger, white);
+  .statusbar {
+    padding: 0 10px 0 17px;
+    border-top: 1px solid var(--line);
+    background: var(--side-bg);
+    font-size: 11px;
+    color: var(--muted);
   }
-
-  .dialog button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
+  .statusbar button { font-size: inherit; padding: 0 6px; gap: 4px; border-radius: 3px; }
+  .save-actions { margin-left: auto; }
+  .dirty, .autosave[aria-pressed='true'] { color: var(--accent); }
+  .studio-dialog { --dialog-width: 420px; overflow-wrap: anywhere; }
 </style>

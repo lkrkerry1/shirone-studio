@@ -65,9 +65,12 @@
 
 <style>
   .preview {
-    height: 100%;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     overflow: auto;
-    padding: 18px 22px 80px;
+    overflow-wrap: anywhere;
+    padding: 16px clamp(12px, 5%, 24px) 80px;
     line-height: 1.8;
   }
 
@@ -77,7 +80,6 @@
     max-width: 100%;
     height: auto;
     margin: 1em auto;
-    border-radius: 10px;
   }
 
   :global(.preview audio) {
@@ -97,14 +99,23 @@
     margin: 0.8em 0;
   }
 
+  :global(.preview > :first-child) {
+    margin-top: 0;
+  }
+
+  :global(.preview ul),
+  :global(.preview ol) {
+    padding-inline-start: 1.6em;
+  }
+
   :global(.preview a) {
     color: var(--accent);
   }
 
   :global(.preview code) {
     padding: 0.15em 0.35em;
-    border-radius: 5px;
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    border-radius: 2px;
+    background: var(--syntax-inline-bg);
     font-family: var(--editor-font);
     font-size: 0.9em;
   }
@@ -112,9 +123,7 @@
   :global(.preview pre) {
     overflow: auto;
     padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface-2);
+    background: var(--surface);
   }
 
   :global(.preview pre code) {
@@ -124,15 +133,17 @@
 
   :global(.preview blockquote) {
     margin: 1em 0;
-    padding: 0.4em 1em;
-    border-left: 3px solid var(--accent);
+    padding-inline-start: 0.9em;
+    border-left: 2px solid var(--accent);
     color: var(--muted);
-    background: color-mix(in srgb, var(--accent) 4%, var(--surface));
   }
 
   :global(.preview table) {
+    display: block;
+    overflow-x: auto;
+    overflow-wrap: normal;
     border-collapse: collapse;
-    width: 100%;
+    max-width: 100%;
     margin: 1em 0;
   }
 
@@ -209,9 +220,8 @@
   :global(.preview .directive) {
     margin: 1em 0;
     padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    border-left: 2px solid var(--border);
+    background: var(--surface);
   }
 
   :global(.preview .mermaid) {
@@ -232,7 +242,6 @@
     aspect-ratio: 16 / 9;
     margin: 1em 0;
     overflow: hidden;
-    border-radius: 10px;
     background: #000;
   }
 

@@ -228,8 +228,24 @@ export const markdownHighlight = HighlightStyle.define([
   { tag: [t.meta, t.processingInstruction, t.labelName], color: 'var(--syntax-comment)' },
 ])
 
-/** Rich-text editing (apps/desktop/src/live-preview.ts) renders Markdown inline. */
+/** Rich-text editing (apps/desktop/src/rich-markdown.ts) renders Markdown inline. */
 export const studioLivePreviewCss = `
+.cm-editor.cm-rich .cm-scroller {
+  font-family: var(--font-ui);
+  line-height: 1.8;
+}
+.cm-editor.cm-rich .cm-content {
+  /* The content box uses border-box sizing. Leave 800px of text between
+     the insets on wide screens and let CodeMirror handle wrapping. */
+  max-width: 864px;
+  padding: 24px clamp(12px, 4%, 32px) 80px;
+}
+.cm-editor.cm-rich .cm-content.cm-lineWrapping { min-width: 0; }
+/* The base gutter has display: flex !important. Keep fold and lint gutters. */
+.cm-editor.cm-rich .cm-lineNumbers { display: none !important; }
+.cm-editor.cm-rich .cm-activeLine { background-color: transparent; }
+.cm-editor.cm-rich .cm-foldGutter { padding-left: 6px; color: var(--muted); }
+.cm-editor.cm-rich .cm-foldGutter:not(:hover) { opacity: 0.48; }
 .cm-editor .cm-line.lp-h1 { font-size: 1.7em; font-weight: 700; line-height: 1.35; }
 .cm-editor .cm-line.lp-h2 { font-size: 1.45em; font-weight: 700; line-height: 1.4; }
 .cm-editor .cm-line.lp-h3 { font-size: 1.25em; font-weight: 600; }
@@ -239,10 +255,13 @@ export const studioLivePreviewCss = `
 .cm-editor .lp-strong { font-weight: 700; }
 .cm-editor .lp-em { font-style: italic; }
 .cm-editor .lp-strike { text-decoration: line-through; }
+.cm-editor .lp-code,
+.cm-editor .lp-code-line,
+.cm-editor .lp-table code { font-family: var(--editor-font); }
+.cm-editor.cm-rich .lp-code-line { line-height: var(--editor-line-height); }
 .cm-editor .lp-code {
-  font-family: var(--editor-font);
   background: var(--syntax-inline-bg);
-  border-radius: 4px;
+  border-radius: 2px;
 }
 .cm-editor .lp-link {
   color: var(--syntax-link);
@@ -257,7 +276,6 @@ export const studioLivePreviewCss = `
 .cm-editor .lp-image img {
   max-width: 100%;
   max-height: 420px;
-  border-radius: 8px;
   vertical-align: bottom;
 }
 .cm-editor .lp-math { padding: 0 2px; }
@@ -371,9 +389,8 @@ export const studioEditorChromeCss = `
 `
 
 export const studioScrollbarCss = `
-/* The palette is always dark, so native widgets (scrollbars, date pickers,
-   checkboxes) must not fall back to the light system rendering. */
-:root { color-scheme: dark; }
+/* Keep native inputs, date pickers and scrollbars on the system palette. */
+:root { color-scheme: light dark; }
 /* WebView2 is Chromium, so the pseudo-elements are what actually paint. Keep
    the thumb translucent and inset: the default light scrollbar is the loudest
    thing on a dark page. */

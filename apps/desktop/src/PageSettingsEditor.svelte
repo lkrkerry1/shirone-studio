@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PageSettings, PageSettingsEdit } from '@shirone-studio/contracts'
   import ContentInfoPanel from './ContentInfoPanel.svelte'
+  import Icon from './Icon.svelte'
 
   let { settings, onapply }: {
     settings: PageSettings
@@ -49,74 +50,141 @@
 </script>
 
 <form onsubmit={apply}>
-  {#if settings.notice}<p class="notice">{settings.notice}</p>{/if}
-  <fieldset disabled={busy}>
-    <ContentInfoPanel fields={settings.fields} value={values} onChange={(next) => {
-      values = next
-      changed = true
-    }} />
-    {#if categories}
-      <section aria-label="页面分类">
-        <header>
-          <h2>分类</h2>
-          <button type="button" class="studio-button" onclick={() => {
-            categories = [...(categories ?? []), { key: '', label: '' }]
-            changed = true
-          }}>新增分类</button>
-        </header>
-        {#each categories as category, index}
-          <div class="category" oninput={() => (changed = true)}>
-            <label>标识<input bind:value={category.key} required /></label>
-            <label>显示名称<input bind:value={category.label} required /></label>
-            <label>图标<input bind:value={category.icon} /></label>
-            {#if settings.categoryDescription}
-              <label>描述<input bind:value={category.description} /></label>
-            {/if}
-            <button type="button" class="studio-button" aria-label={'删除分类 ' + category.label} onclick={() => {
-              categories = categories?.filter((_, position) => position !== index)
+  <div class="page-fields">
+    <fieldset disabled={busy}>
+      {#if settings.notice}<p class="studio-hint">{settings.notice}</p>{/if}
+      <ContentInfoPanel fields={settings.fields} value={values} onChange={(next) => {
+        values = next
+        changed = true
+      }} />
+      {#if categories}
+        <section aria-label="页面分类" class:descriptions={settings.categoryDescription}>
+          <header>
+            <h2>分类</h2>
+            <button type="button" class="studio-button compact" onclick={() => {
+              categories = [...(categories ?? []), { key: '', label: '' }]
               changed = true
-            }}>删除</button>
-          </div>
-        {/each}
-      </section>
-    {/if}
-  </fieldset>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if changed}<p class="notice">先应用表单，再保存配置文件。</p>{/if}
+            }}><Icon name="plus" />新增分类</button>
+          </header>
+          {#if categories.length}
+            <div class="columns studio-hint" aria-hidden="true">
+              <span>标识</span>
+              <span>显示名称</span>
+              <span>图标</span>
+              {#if settings.categoryDescription}<span>描述</span>{/if}
+            </div>
+          {/if}
+          {#each categories as category, index}
+            <div class="category" oninput={() => (changed = true)}>
+              <input class="studio-input" aria-label="标识" bind:value={category.key} required />
+              <input class="studio-input" aria-label="显示名称" bind:value={category.label} required />
+              <input class="studio-input" aria-label="图标" bind:value={category.icon} />
+              {#if settings.categoryDescription}
+                <input class="studio-input" aria-label="描述" bind:value={category.description} />
+              {/if}
+              <button type="button" class="icon-button remove" aria-label={'删除分类 ' + category.label} title="删除分类" onclick={() => {
+                categories = categories?.filter((_, position) => position !== index)
+                changed = true
+              }}><Icon name="trash" /></button>
+            </div>
+          {/each}
+        </section>
+      {/if}
+    </fieldset>
+  </div>
   <footer>
-    <button type="button" class="studio-button" disabled={!changed || busy} onclick={reset}>重置表单</button>
-    <button type="submit" class="studio-button primary" disabled={!changed || busy}>应用设置</button>
+    <div class="actions">
+      {#if error}
+        <span class="studio-error" role="alert">{error}</span>
+      {:else if changed}
+        <span class="studio-hint">先应用表单，再保存配置文件。</span>
+      {/if}
+      <button type="button" class="studio-button" disabled={!changed || busy} onclick={reset}>重置表单</button>
+      <button type="submit" class="studio-button primary" disabled={!changed || busy}>应用设置</button>
+    </div>
   </footer>
 </form>
 
 <style>
-  form { flex: 1; min-height: 0; overflow: auto; padding-bottom: 16px; }
-  fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-  section { margin: 0 14px 14px; }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  h2 { font-size: 14px; }
-  footer { justify-content: flex-end; padding: 0 14px; }
-  .category {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-    gap: 8px;
-    align-items: end;
-    margin-top: 8px;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+  form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
   }
-  label { display: grid; gap: 4px; font-size: 12px; }
-  input {
-    width: 100%;
+
+  .page-fields {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 32px 24px;
+    overflow: auto;
+  }
+
+  fieldset, .actions {
+    max-width: 780px;
+    margin: 0 auto;
+  }
+
+  fieldset {
+    --field-inset: 0;
+    --field-columns: 132px minmax(0, 1fr);
     min-width: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
+    padding: 0;
+    border: 0;
   }
-  .notice, .error { margin: 12px 14px; color: var(--muted); }
-  .error { color: var(--danger); }
+
+  section, footer {
+    border-top: 1px solid var(--line);
+  }
+
+  header, .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  header {
+    justify-content: space-between;
+    margin: 12px 0;
+  }
+
+  h2 {
+    font-size: 13px;
+    font-weight: 500;
+    margin: 0;
+  }
+
+  .columns, .category {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 28px;
+    gap: 8px;
+    align-items: center;
+    margin-top: 7px;
+  }
+
+  .descriptions .columns, .descriptions .category {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr) 28px;
+  }
+
+  .remove:hover {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  footer {
+    padding: 12px 32px;
+  }
+
+  .actions {
+    justify-content: flex-end;
+  }
+
+  .actions span {
+    margin-right: auto;
+    overflow-wrap: anywhere;
+  }
+
+  .actions button {
+    flex-shrink: 0;
+  }
 </style>

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte'
+  import Icon from './Icon.svelte'
+
   export interface SelectOption {
     value: string
     label: string
@@ -20,25 +23,39 @@
     disabled?: boolean
   } = $props()
 
+  const listId = $props.id()
   let open = $state(false)
-  let host: HTMLDivElement
+  let active = $state(0)
   let trigger: HTMLButtonElement
   /** Fixed coordinates: a menu inside a scrolling panel would be clipped. */
-  let position = $state({ left: 0, top: 0, width: 0 })
+  let position = $state({ left: 0, edge: 0, above: false, width: 0, maxHeight: 0 })
 
   const selected = $derived(options.find((option) => option.value === value) ?? options[0])
+
+  function highlight(index: number): void {
+    active = index
+    void tick().then(() => document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' }))
+  }
 
   function toggle(): void {
     if (open) {
       open = false
       return
     }
+    trigger.focus({ preventScroll: true })
     const rect = trigger.getBoundingClientRect()
-    const estimated = Math.min(options.length * 30 + 8, 260)
-    const below = window.innerHeight - rect.bottom
-    const top = below >= estimated + 8 ? rect.bottom + 4 : Math.max(8, rect.top - estimated - 4)
-    position = { left: rect.left, top, width: rect.width }
+    const below = window.innerHeight - rect.bottom - 12
+    const above = rect.top - 12
+    const openAbove = below < Math.min(options.length * 28 + 10, 260) && above > below
+    position = {
+      left: rect.left,
+      edge: (openAbove ? window.innerHeight - rect.top : rect.bottom) + 4,
+      above: openAbove,
+      width: rect.width,
+      maxHeight: Math.min(openAbove ? above : below, 260),
+    }
     open = true
+    highlight(Math.max(0, options.findIndex((option) => option.value === value)))
   }
 
   function choose(next: string): void {
@@ -46,64 +63,93 @@
     if (next !== value) onchange(next)
   }
 
-  /** A fixed menu would drift away when the panel or page scrolls. */
-  function onScroll(): void {
-    if (open) open = false
-  }
-
-  function onWindowEvent(event: Event): void {
-    if (!open) return
-    if (event instanceof KeyboardEvent && event.key === 'Escape') {
+  function navigate(event: KeyboardEvent): void {
+    if (event.isComposing) return
+    if (open && event.key === 'Escape') {
+      // Consume the first Escape so a surrounding native dialog stays open.
+      event.preventDefault()
+      event.stopPropagation()
       open = false
       return
     }
-    if (event instanceof MouseEvent && host && !host.contains(event.target as Node)) {
-      open = false
+    if (open && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      const option = options[active]
+      if (option) choose(option.value)
+      return
     }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const wasOpen = open
+    if (!wasOpen) toggle()
+    if (event.key === 'Home') highlight(0)
+    else if (event.key === 'End') highlight(options.length - 1)
+    else if (wasOpen) highlight((active + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length)
   }
+
+  // Nested scrolling panels don't bubble scroll events. Keep the list's own
+  // scrolling independent, and dismiss only when an ancestor moves.
+  $effect(() => {
+    if (!open) return
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(trigger)) open = false
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => window.removeEventListener('scroll', onScroll, true)
+  })
 </script>
 
-<svelte:window
-  onclick={onWindowEvent}
-  onkeydown={onWindowEvent}
-  onscroll={onScroll}
-  onresize={onScroll}
-/>
+<svelte:window onresize={() => (open = false)} />
 
-<div class="select" bind:this={host}>
+<div class="select">
   <button
     bind:this={trigger}
     {id}
     type="button"
-    class="trigger"
-    {disabled}
+    class="studio-input trigger"
+    disabled={disabled || !options.length}
+    role="combobox"
     aria-label={ariaLabel}
     aria-haspopup="listbox"
     aria-expanded={open}
+    aria-controls={open ? listId : undefined}
+    aria-activedescendant={open ? `${listId}-${active}` : undefined}
+    onkeydown={navigate}
+    onblur={() => (open = false)}
     onclick={toggle}
   >
     <span class="label">{selected?.label ?? ''}</span>
-    <span class="caret" aria-hidden="true">▾</span>
+    <span class="caret"><Icon name="chevronDown" /></span>
   </button>
 
   {#if open}
     <ul
+      id={listId}
       class="menu"
       role="listbox"
       aria-label={ariaLabel}
-      style="left: {position.left}px; top: {position.top}px; width: {position.width}px"
+      style:left={`${position.left}px`}
+      style:top={position.above ? 'auto' : `${position.edge}px`}
+      style:bottom={position.above ? `${position.edge}px` : 'auto'}
+      style:width={`${position.width}px`}
+      style:max-height={`${position.maxHeight}px`}
     >
-      {#each options as option (option.value)}
+      {#each options as option, index (option.value)}
         <li role="presentation">
           <button
+            id={`${listId}-${index}`}
             type="button"
             class="option"
-            class:selected={option.value === value}
+            class:active={active === index}
+            tabindex="-1"
             role="option"
+            title={option.label}
             aria-selected={option.value === value}
+            onmousedown={(event) => event.preventDefault()}
             onclick={() => choose(option.value)}
           >
-            {option.label}
+            <span class="label">{option.label}</span>
+            {#if option.value === value}<Icon name="check" />{/if}
           </button>
         </li>
       {/each}
@@ -113,7 +159,6 @@
 
 <style>
   .select {
-    position: relative;
     min-width: 0;
   }
 
@@ -122,22 +167,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    width: 100%;
-    padding: 6px 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    /* Form containers can pass their control size down through this token. */
-    font-size: var(--select-font-size, inherit);
     text-align: left;
-    cursor: pointer;
   }
 
-  .trigger:disabled {
-    opacity: 0.5;
-    cursor: default;
+  .trigger[aria-expanded='true'] {
+    border-color: var(--accent);
   }
 
   .label {
@@ -147,44 +181,49 @@
   }
 
   .caret {
-    flex: none;
     color: var(--muted);
-    font-size: 10px;
   }
 
   .menu {
     position: fixed;
     z-index: 60;
-    max-height: 260px;
     margin: 0;
     padding: 4px;
     overflow: auto;
     list-style: none;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line);
+    border-radius: 6px;
     background: var(--surface-2);
-    box-shadow: 0 12px 28px rgb(0 0 0 / 0.35);
-    font-size: var(--select-font-size, inherit);
+    box-shadow: var(--float-shadow);
+    font-size: 12px;
   }
 
   .option {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     width: 100%;
-    padding: 6px 8px;
+    height: 28px;
+    padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: transparent;
     color: var(--text);
     font: inherit;
     text-align: left;
-    cursor: pointer;
   }
 
   .option:hover {
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    background: var(--hover);
   }
 
-  .option.selected {
-    background: color-mix(in oklab, var(--accent) 20%, transparent);
+  .option.active {
+    background: var(--selected);
+  }
+
+  .option[aria-selected='true'] {
+    color: var(--accent);
   }
 </style>

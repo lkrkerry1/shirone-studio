@@ -45,7 +45,7 @@
   li button {
     width: 100%;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 6px 8px;
     padding-inline-start: calc(8px + 12px * var(--outline-depth));
     background: transparent;
@@ -57,13 +57,13 @@
   }
 
   li button:hover {
-    background: var(--surface);
+    background: var(--hover);
     color: var(--text);
   }
 
   li button[aria-current] {
-    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-    color: var(--text);
+    background: var(--selected);
+    color: var(--accent);
   }
 
   p {

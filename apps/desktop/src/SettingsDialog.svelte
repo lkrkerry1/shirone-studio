@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import Icon from './Icon.svelte'
   import type { PluginRecord } from '@shirone-studio/kernel'
   import type { PluginSettingField } from '@shirone-studio/contracts'
   import type { StudioApp } from './boot'
@@ -33,6 +35,9 @@
     onsaved: () => void
     onclose: () => void
   } = $props()
+
+  let dialog: HTMLDialogElement
+  onMount(() => dialog.showModal())
 
   // The shell calls these services directly; disabling them would break the UI,
   // so the settings dialog keeps them on. Only data-only plugins can be toggled.
@@ -126,24 +131,25 @@
         checked={values[plugin]?.[field.key] === true}
         onchange={(event) => write(plugin, field, event.currentTarget.checked)}
       />
-      <span class="label">{field.label}</span>
-      {#if field.description}<span class="hint">{field.description}</span>{/if}
+      <span>{field.label}</span>
+      {#if field.description}<span class="studio-hint">{field.description}</span>{/if}
     </label>
   {:else if field.type === 'select'}
     <label class="field">
-      <span class="label">{field.label}</span>
+      <span>{field.label}</span>
       <Select
         value={String(values[plugin]?.[field.key] ?? '')}
         ariaLabel={field.label}
         options={(field.options ?? []).map((option) => ({ value: option, label: option }))}
         onchange={(next) => write(plugin, field, next)}
       />
-      {#if field.description}<span class="hint">{field.description}</span>{/if}
+      {#if field.description}<span class="studio-hint">{field.description}</span>{/if}
     </label>
   {:else if field.type === 'number'}
     <label class="field">
-      <span class="label">{field.label}</span>
+      <span>{field.label}</span>
       <input
+        class="studio-input"
         type="number"
         value={numberValue(plugin, field.key)}
         min={field.min}
@@ -157,87 +163,97 @@
           write(plugin, field, input.value === '' ? field.default : input.valueAsNumber)
         }}
       />
-      {#if field.description}<span class="hint">{field.description}</span>{/if}
+      {#if field.description}<span class="studio-hint">{field.description}</span>{/if}
     </label>
   {:else}
     <label class="field">
-      <span class="label">{field.label}</span>
+      <span>{field.label}</span>
       <input
+        class="studio-input"
         value={String(values[plugin]?.[field.key] ?? '')}
         placeholder={field.placeholder}
         spellcheck="false"
         oninput={(event) => write(plugin, field, event.currentTarget.value)}
       />
-      {#if field.description}<span class="hint">{field.description}</span>{/if}
+      {#if field.description}<span class="studio-hint">{field.description}</span>{/if}
     </label>
   {/if}
 {/snippet}
 
-<div
-  class="overlay"
-  role="presentation"
-  onclick={(event) => event.target === event.currentTarget && onclose()}
+<dialog
+  class="studio-dialog"
+  bind:this={dialog}
+  closedby="any"
+  {onclose}
+  aria-labelledby="settings-heading"
 >
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="设置">
-    <header>
-      <h2>设置</h2>
-      <button class="close" onclick={onclose} aria-label="关闭">×</button>
-    </header>
+  <header class="dialog-header">
+    <h2 id="settings-heading">设置</h2>
+    <button class="icon-button" onclick={() => dialog.close()} aria-label="关闭" title="关闭"><Icon name="close" /></button>
+  </header>
 
-    <section class="group">
+  <div class="dialog-content">
+    <section class="general">
       <h3>通用</h3>
-      <label class="field">
-        <span class="label">项目根目录</span>
+      <div class="field">
+        <label for="settings-root">项目根目录</label>
         <div class="row">
           <input
+            id="settings-root"
+            class="studio-input"
             value={projectRoot}
-            aria-label="项目根目录"
             spellcheck="false"
             oninput={(event) => onprojectroot(event.currentTarget.value)}
           />
-          <button class="secondary" onclick={onreload}>重新加载</button>
+          <button class="studio-button outlined" onclick={onreload}>重新加载</button>
         </div>
-        <span class="hint">包含 shirones/content 或 src/content 的目录。</span>
-      </label>
+        <span class="studio-hint">包含 shirones/content 或 src/content 的目录。</span>
+      </div>
 
-      <label class="field checkbox">
-        <input
-          type="checkbox"
-          checked={autosave}
-          onchange={(event) => onautosave(event.currentTarget.checked)}
-        />
-        <span class="label">自动保存</span>
-        <span class="hint">关闭后仍可用 Ctrl+S 保存。</span>
-      </label>
-      <label class="field">
-        <span class="label">自动保存延迟（毫秒）</span>
-        <input type="number" value={autosaveDelay} min={MIN_AUTOSAVE_DELAY} max={MAX_AUTOSAVE_DELAY}
-          disabled={!autosave} onchange={(event) => {
-            const input = event.currentTarget
-            if (isAutosaveDelay(input.valueAsNumber)) onautosavedelay(input.valueAsNumber)
-            else input.value = String(autosaveDelay)
-          }} />
-      </label>
+      <div class="autosave-row">
+        <label class="field checkbox">
+          <input
+            type="checkbox"
+            checked={autosave}
+            onchange={(event) => onautosave(event.currentTarget.checked)}
+          />
+          <span>自动保存</span>
+          <span class="studio-hint">关闭后仍可用 Ctrl+S 保存。</span>
+        </label>
+        <label class="delay">
+          <span>自动保存延迟（毫秒）</span>
+          <input class="studio-input" type="number" value={autosaveDelay}
+            min={MIN_AUTOSAVE_DELAY} max={MAX_AUTOSAVE_DELAY}
+            disabled={!autosave} onchange={(event) => {
+              const input = event.currentTarget
+              if (isAutosaveDelay(input.valueAsNumber)) onautosavedelay(input.valueAsNumber)
+              else input.value = String(autosaveDelay)
+            }} />
+        </label>
+      </div>
     </section>
 
-    <section class="group">
-      <h3>插件</h3>
-      <label class="field checkbox">
-        <input type="checkbox" bind:checked={configurableOnly} />
-        <span class="label">只显示可配置的插件</span>
-      </label>
-      {#if pluginError}<p class="error">{pluginError}</p>{/if}
+    <section>
+      <div class="plugin-heading">
+        <h3>插件</h3>
+        <label class="toggle">
+          <input type="checkbox" bind:checked={configurableOnly} />
+          <span>只显示可配置的插件</span>
+        </label>
+      </div>
+      {#if pluginError}<p class="studio-error" role="alert">{pluginError}</p>{/if}
       {#each visibleRecords as record (record.id)}
         {@const contribution = settingsFor(record)}
         <details class="plugin">
-          <summary class="plugin-head">
-            <div class="plugin-meta">
-              <span class="plugin-name">{contribution?.title ?? shortName(record.name)}</span>
-              <span class="hint">
+          <summary>
+            <span class="chevron"><Icon name="chevronRight" size={14} /></span>
+            <span class="plugin-meta">
+              <span>{contribution?.title ?? shortName(record.name)}</span>
+              <span class="studio-hint">
                 {record.group} · {record.state}{record.error ? ` · ${record.error}` : ''}
               </span>
-            </div>
-            <span class="switch">
+            </span>
+            <span class="toggle">
               <input
                 type="checkbox"
                 aria-label={`启用 ${shortName(record.name)}`}
@@ -249,123 +265,75 @@
               <span>{record.disabled ? '已停用' : '启用'}</span>
             </span>
           </summary>
-          {#if contribution}
-            <div class="plugin-settings">
+          <div class="plugin-settings">
+            {#if contribution}
               {#each contribution.fields as field (field.key)}
                 {@render settingField(contribution.plugin, field)}
               {/each}
-            </div>
-          {:else}
-            <p class="hint">该插件没有可配置项。</p>
-          {/if}
+            {:else}
+              <span class="studio-hint">该插件没有可配置项。</span>
+            {/if}
+          </div>
         </details>
       {/each}
     </section>
-
-    <p class="hint footer">设置保存在本机，随项目一起生效。</p>
   </div>
-</div>
+
+  <footer class="dialog-footer">
+    <span class="studio-hint">设置保存在本机，随项目一起生效。</span>
+  </footer>
+</dialog>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    background: var(--overlay);
+  dialog {
+    --dialog-width: 610px;
+    --select-font-size: 12px;
   }
 
-  .dialog {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: min(600px, 100%);
-    max-height: 88vh;
-    padding: 16px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface-2);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 0.25);
-  }
-
-  header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  h2 {
+  h3 {
     margin: 0;
-    font-size: 16px;
-  }
-
-  .close {
-    margin-left: auto;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: 20px;
-    cursor: pointer;
-  }
-
-  .group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-  }
-
-  .group h3 {
-    margin: 0 0 2px;
-    color: var(--muted);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+  }
+
+  .general, .plugin-settings, .field {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .general {
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line);
   }
 
   .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
+    gap: 5px;
   }
 
-  .field.checkbox {
-    display: grid;
-    grid-template-columns: auto 1fr;
+  .checkbox {
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: 4px 8px;
+    gap: 3px 7px;
   }
 
-  .field.checkbox input {
-    grid-row: span 2;
+  .checkbox .studio-hint {
+    grid-column: 2;
   }
 
-  .label {
-    color: var(--text);
-  }
-
-  .hint {
-    color: var(--muted);
-    font-size: 11px;
-  }
-
-  .error {
+  input[type='checkbox'] {
     margin: 0;
-    color: var(--danger);
-    font-size: 12px;
   }
 
-  .row {
+  .row, .autosave-row, .delay, .toggle, .plugin-heading, summary, .plugin-meta {
     display: flex;
-    gap: 6px;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .autosave-row, .plugin-heading {
+    justify-content: space-between;
+    flex-wrap: wrap;
   }
 
   .row input {
@@ -373,100 +341,57 @@
     min-width: 0;
   }
 
-  input:not([type='checkbox']) {
-    padding: 6px 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
+  .delay input {
+    width: 92px;
   }
 
-  button {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 6px 10px;
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
+  .plugin-heading {
+    margin: 16px 0 6px;
   }
 
-  .plugin {
-    display: flex;
-    flex-direction: column;
+  .toggle {
     gap: 6px;
-    padding: 8px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
   }
 
-  .plugin > summary {
+  .plugin + .plugin {
+    border-top: 1px solid var(--line);
+  }
+
+  summary {
+    padding: 9px 0;
     cursor: pointer;
     list-style: none;
   }
 
-  .plugin > summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .plugin > summary::before {
-    content: '▸';
-    flex: none;
-    color: var(--muted);
-    font-size: 10px;
-  }
-
-  .plugin[open] > summary::before {
-    content: '▾';
-  }
-
-  .plugin-head {
+  .chevron {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    color: var(--muted);
+  }
+
+  details[open] .chevron {
+    transform: rotate(90deg);
   }
 
   .plugin-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex: 1;
     min-width: 0;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    overflow-wrap: anywhere;
   }
 
-  .plugin-name {
-    color: var(--text);
-    font-family: var(--editor-font);
-    font-size: 12px;
-  }
-
-  .switch {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    color: var(--muted);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-
-  .switch input[type='checkbox'] {
-    margin: 0;
+  .plugin-meta > :first-child {
+    font-weight: 500;
   }
 
   .plugin-settings {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 6px;
-    border-top: 1px solid var(--border);
+    padding: 2px 0 14px 22px;
   }
 
-  .footer {
-    margin: 0;
-    text-align: right;
+  .dialog-footer {
+    justify-content: flex-start;
   }
 </style>

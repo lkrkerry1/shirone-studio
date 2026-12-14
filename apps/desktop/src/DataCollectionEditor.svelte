@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import type { CollectionEdit, DataCollection } from '@shirone-studio/contracts'
   import ContentInfoPanel from './ContentInfoPanel.svelte'
+  import Icon from './Icon.svelte'
 
   let { collection, onedit }: {
     collection: DataCollection
@@ -21,13 +23,15 @@
     return { ...field, options: [...(field.options ?? []), value] }
   }))
 
-  function begin(next: typeof mode, position = -1) {
+  async function begin(next: typeof mode, position = -1) {
     mode = next
     index = position
     values = { ...collection.entries[position] }
     originalCollection = collection
     error = ''
+    await tick()
     dialog?.showModal()
+    dialog?.querySelector<HTMLInputElement>('.dialog-content input')?.focus()
   }
 
   async function apply() {
@@ -51,39 +55,52 @@
 <section class="collection" aria-label="条目">
   <header>
     <span>{collection.entries.length} 个条目</span>
-    <button type="button" class="studio-button" onclick={() => begin('add')}>新增条目</button>
+    <button type="button" class="studio-button primary" onclick={() => begin('add')}>
+      <Icon name="plus" />新增条目
+    </button>
   </header>
   {#if collection.notice}
-    <p class="notice">{collection.notice}</p>
+    <p class="studio-hint">{collection.notice}</p>
   {/if}
   {#if !collection.entries.length}
-    <p>还没有条目。</p>
+    <p class="studio-hint empty">还没有条目。</p>
   {/if}
   <ul>
     {#each collection.entries as entry, position}
+      {@const name = String(entry.title ?? entry.name ?? '未命名')}
       <li>
-        <button class="studio-button entry" type="button" onclick={() => begin('update', position)}>
-          <strong>{String(entry.title ?? entry.name ?? '未命名')}</strong>
-          {#if entry.date}<span>{String(entry.date)}</span>{/if}
+        <button class="entry" type="button" title={'修改 ' + name} onclick={() => begin('update', position)}>
+          <span>{name}</span>
+          {#if entry.date || entry.year}<span class="date">{String(entry.date ?? entry.year)}</span>{/if}
+          <span class="edit"><Icon name="edit" /></span>
         </button>
-        <button class="studio-button" type="button" onclick={() => begin('remove', position)}
-          aria-label={'删除 ' + String(entry.title ?? entry.name ?? '未命名')}>删除</button>
+        <button class="icon-button remove" type="button" onclick={() => begin('remove', position)}
+          title={'删除 ' + name} aria-label={'删除 ' + name}>
+          <Icon name="trash" />
+        </button>
       </li>
     {/each}
   </ul>
 </section>
 
-<dialog bind:this={dialog} aria-labelledby="collection-dialog-heading"
+<dialog class="studio-dialog" class:confirm={mode === 'remove'} bind:this={dialog} aria-labelledby="collection-dialog-heading"
   oncancel={(event) => { if (busy) event.preventDefault() }}>
   <form onsubmit={(event) => { event.preventDefault(); void apply() }}>
-    <h2 id="collection-dialog-heading">{mode === 'add' ? '新增条目' : mode === 'update' ? '修改条目' : '删除条目'}</h2>
-    {#if mode === 'remove'}
-      <p>删除「{String(values.title ?? values.name ?? '未命名')}」？</p>
-    {:else}
-      <ContentInfoPanel {fields} value={values} onChange={(next) => (values = next)} />
-    {/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <footer>
+    <header class="dialog-header">
+      <h2 id="collection-dialog-heading">{mode === 'add' ? '新增条目' : mode === 'update' ? '修改条目' : '删除条目'}</h2>
+      <button type="button" class="icon-button" disabled={busy} aria-label="关闭" title="关闭" onclick={() => dialog?.close()}>
+        <Icon name="close" />
+      </button>
+    </header>
+    <div class="dialog-content" class:fields={mode !== 'remove'}>
+      {#if mode === 'remove'}
+        删除「{String(values.title ?? values.name ?? '未命名')}」？
+      {:else}
+        <ContentInfoPanel {fields} value={values} onChange={(next) => (values = next)} />
+      {/if}
+    </div>
+    {#if error}<p class="studio-error" role="alert">{error}</p>{/if}
+    <footer class="dialog-footer">
       <button type="button" class="studio-button" disabled={busy} onclick={() => dialog?.close()}>取消</button>
       <button type="submit" class="studio-button" class:primary={mode !== 'remove'} class:danger={mode === 'remove'} disabled={busy}>
         {mode === 'remove' ? '删除' : '应用'}
@@ -97,69 +114,104 @@
     min-height: 0;
     flex: 1;
     overflow: auto;
-    padding: 16px;
+    padding: 24px 32px;
   }
 
-  header, footer, li {
+  .collection > * {
+    max-width: 840px;
+    margin-inline: auto;
+  }
+
+  .collection header, li, .entry {
     display: flex;
     align-items: center;
     gap: 8px;
   }
 
-  header {
+  .collection header {
     justify-content: space-between;
     color: var(--muted);
+    font-size: 13px;
   }
 
-  .notice {
-    color: var(--muted);
+  .empty {
+    padding-block: 56px;
+    text-align: center;
   }
 
   ul {
-    display: grid;
-    gap: 6px;
     list-style: none;
     padding: 0;
   }
 
+  li {
+    padding-inline: 10px 6px;
+    border-top: 1px solid var(--line);
+  }
+
+  li:hover, li:focus-within {
+    background: var(--hover);
+  }
+
   .entry {
-    display: grid;
     flex: 1;
-    gap: 4px;
     min-width: 0;
+    min-height: 44px;
+    padding: 9px 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
     text-align: start;
     overflow-wrap: anywhere;
   }
 
-  .entry span {
+  .entry span:first-child {
+    margin-right: auto;
+  }
+
+  .date {
     color: var(--muted);
     font-size: 12px;
+    flex-shrink: 0;
+    max-width: 40%;
+    font-variant-numeric: tabular-nums;
   }
 
-  dialog {
-    width: min(480px, calc(100vw - 24px));
-    max-height: 85vh;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface-2);
-    color: var(--text);
+  .edit {
+    display: flex;
+    margin-left: 8px;
+    color: var(--accent);
+    opacity: 0;
   }
 
-  dialog::backdrop {
-    background: var(--overlay, rgba(0, 0, 0, 0.5));
+  .entry:hover .edit, .entry:focus-visible .edit {
+    opacity: 1;
   }
 
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  footer {
-    justify-content: flex-end;
-  }
-
-  .error {
+  .remove:hover {
+    background: var(--danger-bg);
     color: var(--danger);
+  }
+
+  .confirm {
+    --dialog-width: 400px;
+  }
+
+  form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .fields {
+    --field-inset: 0;
+    --field-columns: 112px minmax(0, 1fr);
+    padding-block: 0;
+  }
+
+  .studio-error {
+    margin: 8px 22px;
   }
 </style>

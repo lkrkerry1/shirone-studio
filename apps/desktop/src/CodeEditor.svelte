@@ -194,15 +194,8 @@
   })
 
   $effect(() => {
-    const enabled = rich
-    const resolver = resolveAsset
-    const tableRenderer = renderTable
-    if (!view) return
-    view.dispatch({
-      effects: richCompartment.reconfigure(
-        enabled ? richMarkdown({ resolveAsset: resolver, renderTable: tableRenderer }) : [],
-      ),
-    })
+    const extension = richExtension()
+    view?.dispatch({ effects: richCompartment.reconfigure(extension) })
   })
 
   $effect(() => {
@@ -228,6 +221,7 @@
 <!-- Size and overflow only; colours and typography come from the appearance plugin. -->
 <style>
   .editor-host {
+    min-width: 0;
     min-height: 0;
     height: 100%;
     overflow: auto;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { EditorSelection, EditorState } from '@codemirror/state'
-import type { Decoration } from '@codemirror/view'
-import { findMathSpans, richMarkdownDecorations } from './rich-markdown'
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
+import { EditorView, type Decoration } from '@codemirror/view'
+import { findMathSpans, richMarkdown, richMarkdownDecorations } from './rich-markdown'
 
 function widgetCount(set: ReturnType<typeof richMarkdownDecorations>, length: number): number {
   let count = 0
@@ -13,6 +13,50 @@ function widgetCount(set: ReturnType<typeof richMarkdownDecorations>, length: nu
 }
 
 const TABLE = '| 项目 | 复杂度 |\n| --- | ---: |\n| 带权并查集 | $O(n)$ |\n'
+
+describe('rich markdown typography', () => {
+  it('applies the rich editor class only while the compartment is enabled', () => {
+    const mode = new Compartment()
+    const rich = EditorState.create({
+      doc: '正文',
+      extensions: [markdown({ base: markdownLanguage }), mode.of(richMarkdown())],
+    })
+    const source = rich.update({ effects: mode.reconfigure([]) }).state
+    expect(rich.facet(EditorView.editorAttributes)).toContainEqual({ class: 'cm-rich' })
+    expect(source.facet(EditorView.editorAttributes)).not.toContainEqual({ class: 'cm-rich' })
+  })
+
+  it('keeps inline code monospace when the cursor reveals the backticks', () => {
+    const doc = '前 `x + y` 后'
+    const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
+    const inside = state.update({ selection: EditorSelection.cursor(doc.indexOf('x')) }).state
+    for (const current of [state, inside]) {
+      const ranges: string[] = []
+      richMarkdownDecorations(current).between(0, doc.length, (from, to, value) => {
+        if (value.spec.class === 'lp-code') ranges.push(doc.slice(from, to))
+      })
+      expect(ranges).toEqual(['`x + y`'])
+    }
+    expect(richMarkdownDecorations(state).size).toBe(3)
+    expect(richMarkdownDecorations(inside).size).toBe(1)
+  })
+
+  it('styles entire fenced and indented code lines without replacing their contents', () => {
+    const doc = ['正文', '', '```cpp', 'int x;', '', '$x$', '```', '', '    indented', '    code', '', '正文'].join('\n')
+    const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
+    const set = richMarkdownDecorations(state)
+    const codeLines: number[] = []
+    set.between(0, doc.length, (from, to, value) => {
+      if (value.spec.class !== 'lp-code-line') return
+      const line = state.doc.lineAt(from)
+      expect(from).toBe(line.from)
+      expect(to).toBe(from)
+      codeLines.push(line.number)
+    })
+    expect(codeLines).toEqual([3, 4, 5, 6, 7, 9, 10])
+    expect(widgetCount(set, doc.length)).toBe(0)
+  })
+})
 
 describe('rich markdown math spans', () => {
   it('finds inline and display math', () => {
